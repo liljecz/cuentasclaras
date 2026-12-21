@@ -8,12 +8,13 @@ import { useSettings } from "./settings-provider";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { businessName, isAdmin } = useSettings();
+  const { businessName, isAdmin, coffeeEnabled } = useSettings();
   const { lock, pinEnabled } = usePinLock();
 
   const nav = [
     { href: "/", label: "Clientes", icon: "👥", active: pathname === "/" || pathname.startsWith("/clientes") },
-    { href: "/configuracion", label: "Respaldo y Config.", icon: "⚙️", active: pathname.startsWith("/configuracion") },
+    ...(coffeeEnabled ? [{ href: "/cafe", label: "Café", icon: "☕", active: pathname.startsWith("/cafe") }] : []),
+    { href: "/configuracion", label: "Config.", icon: "⚙️", active: pathname.startsWith("/configuracion") },
     ...(isAdmin ? [{ href: "/admin", label: "Admin", icon: "🛡️", active: pathname.startsWith("/admin") }] : []),
   ];
 
@@ -53,7 +54,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Navegación inferior en móvil */}
       <nav
-        className={`fixed inset-x-0 bottom-0 z-30 grid border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden ${nav.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}
+        className={`fixed inset-x-0 bottom-0 z-30 grid border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden ${nav.length === 4 ? "grid-cols-4" : nav.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}
       >
         {nav.map((n) => (
           <Link

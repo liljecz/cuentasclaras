@@ -5,6 +5,8 @@ export interface Settings {
   rate_updated_at: string | null;
   currency_base: string;
   whatsapp_include_bs?: boolean;
+  coffee_enabled?: boolean;
+  coffee_price_per_kg?: number | null;
   updated_at: string;
   is_admin?: boolean;
   username?: string;
@@ -54,8 +56,40 @@ export interface Payment {
   client_id: string;
   account_id: string | null;
   amount: number;
+  coffee_kg?: number | null;
+  coffee_price_per_kg?: number | null;
   note: string | null;
   created_at: string;
+}
+
+export interface CoffeeSale {
+  id: string;
+  kg_sold: number;
+  price_per_kg_sold: number;
+  total_received_usd: number;
+  note: string | null;
+  created_at: string;
+}
+
+export interface CoffeeEntry {
+  id: string;
+  client_id: string;
+  client_name: string;
+  amount: number;
+  coffee_kg: number;
+  coffee_price_per_kg: number;
+  note: string | null;
+  created_at: string;
+}
+
+export interface CoffeeStats {
+  total_received_kg: number;
+  total_received_usd: number;
+  total_sold_kg: number;
+  total_sold_usd: number;
+  stock_kg: number;
+  entries: CoffeeEntry[];
+  sales: CoffeeSale[];
 }
 
 export type Movement =
@@ -70,4 +104,5 @@ export interface BackupData {
   clients: Client[];
   accounts: Account[];
   payments: Payment[];
+  coffee_sales?: CoffeeSale[];
 }

@@ -78,14 +78,18 @@ export function AccountFormModal({ open, onClose, client, onSaved }: BaseProps) 
   );
 }
 
-const QUICK_NOTES = ["Efectivo $", "Pago Móvil", "Transferencia", "Zelle", "Efectivo Bs.", "Binance"];
+const QUICK_NOTES = ["Efectivo $", "Pago Móvil", "Transferencia", "Zelle", "Efectivo Bs.", "Binance", "Café"];
 
-/** Registrar abono (pago parcial o total, en divisa $ o en Bs.). */
+/** Registrar abono (pago parcial o total, en divisa $, en Bs. o en Café kg/gr). */
 export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccounts }: BaseProps & { pendingAccounts: Account[] }) {
-  const { rate: defaultRate } = useSettings();
-  const [currency, setCurrency] = useState<"USD" | "BS">("USD");
+  const { rate: defaultRate, coffeeEnabled, coffeePricePerKg } = useSettings();
+  const [currency, setCurrency] = useState<"USD" | "BS" | "COFFEE">("USD");
   const [amount, setAmount] = useState("");
   const [customRate, setCustomRate] = useState(() => (defaultRate ? String(defaultRate).replace(".", ",") : ""));
+  const [coffeeUnit, setCoffeeUnit] = useState<"gr" | "kg">("gr");
+  const [customCoffeePrice, setCustomCoffeePrice] = useState(() =>
+    coffeePricePerKg ? String(coffeePricePerKg).replace(".", ",") : "",
+  );
   const [excessMode, setExcessMode] = useState<"credit" | "exact">("credit");
   const [note, setNote] = useState("");
   const [target, setTarget] = useState<string>("");
@@ -95,17 +99,30 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
 
   const rawValue = parseAmount(amount);
   const activeRate = parseAmount(customRate) ?? defaultRate;
+  const activeCoffeePrice = parseAmount(customCoffeePrice) ?? coffeePricePerKg;
+  const coffeeKg =
+    currency === "COFFEE" && rawValue && rawValue > 0
+      ? coffeeUnit === "gr"
+        ? Math.round((rawValue / 1000) * 10000) / 10000
+        : Math.round(rawValue * 10000) / 10000
+      : null;
+
   const usdValue =
     currency === "USD"
       ? rawValue
-      : rawValue && activeRate && activeRate > 0
-        ? Math.round((rawValue / activeRate) * 100) / 100
-        : null;
+      : currency === "BS"
+        ? rawValue && activeRate && activeRate > 0
+          ? Math.round((rawValue / activeRate) * 100) / 100
+          : null
+        : coffeeKg && activeCoffeePrice && activeCoffeePrice > 0
+          ? Math.round(coffeeKg * activeCoffeePrice * 100) / 100
+          : null;
+
   const hasExcess = client.total_debt > 0 && usdValue !== null && usdValue > client.total_debt;
   const finalUsd = hasExcess && excessMode === "exact" ? client.total_debt : usdValue;
   const next = client.total_debt - (finalUsd ?? 0);
 
-  const switchCurrency = (nextCurrency: "USD" | "BS") => {
+  const switchCurrency = (nextCurrency: "USD" | "BS" | "COFFEE") => {
     if (nextCurrency === currency) return;
     setCurrency(nextCurrency);
     setAmount("");
@@ -114,9 +131,14 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rawValue || rawValue <= 0) return setError("Escribe el monto del abono");
+    if (!rawValue || rawValue <= 0) {
+      return setError(currency === "COFFEE" ? "Escribe el peso del café" : "Escribe el monto del abono");
+    }
     if (currency === "BS" && (!activeRate || activeRate <= 0)) {
       return setError("Ingresa una tasa válida para convertir los Bolívares");
+    }
+    if (currency === "COFFEE" && (!activeCoffeePrice || activeCoffeePrice <= 0)) {
+      return setError("Ingresa el precio por kg de café ($)");
     }
     if (!finalUsd || finalUsd <= 0) return setError("El monto equivalente en divisa debe ser mayor a $0,00");
 
@@ -124,11 +146,23 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
     setError(null);
     const bsDetail =
       currency === "BS" && activeRate ? `${formatBs(rawValue)} (tasa ${String(activeRate).replace(".", ",")})` : null;
+    const coffeeDetail =
+      currency === "COFFEE" && coffeeKg && activeCoffeePrice
+        ? `☕ ${coffeeKg.toFixed(3).replace(".", ",")} kg café (${formatUSD(activeCoffeePrice)}/kg)`
+        : null;
     const creditTag = next < 0 ? "Saldo a favor" : null;
-    const fullNote = [note.trim(), bsDetail, creditTag].filter(Boolean).join(" · ") || null;
+    const fullNote = [note.trim(), bsDetail, coffeeDetail, creditTag].filter(Boolean).join(" · ") || null;
 
     try {
-      await addPayment(client.id, finalUsd, fullNote, target || null);
+      await addPayment(
+        client.id,
+        finalUsd,
+        fullNote,
+        target || null,
+        currency === "COFFEE" && coffeeKg && activeCoffeePrice
+          ? { kg: coffeeKg, pricePerKg: activeCoffeePrice }
+          : null,
+      );
       toast.success(next < 0 ? "Saldo a favor registrado" : "Abono registrado");
       onSaved();
     } catch (err) {
@@ -139,18 +173,26 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
 
   const fullBsAmount =
     defaultRate || activeRate ? Math.round(client.total_debt * (activeRate ?? defaultRate ?? 0) * 100) / 100 : null;
+  const fullCoffeeKg =
+    activeCoffeePrice && activeCoffeePrice > 0
+      ? Math.round((client.total_debt / activeCoffeePrice) * 10000) / 10000
+      : null;
 
   return (
     <Modal open={open} onClose={onClose} title="Registrar abono">
       <form onSubmit={submit} className="space-y-4">
-        {/* Selector de moneda */}
-        <div className="grid grid-cols-2 rounded-2xl bg-slate-100 p-1" role="tablist" aria-label="Moneda del abono">
+        {/* Selector de moneda / método */}
+        <div
+          className={`grid rounded-2xl bg-slate-100 p-1 ${coffeeEnabled ? "grid-cols-3" : "grid-cols-2"}`}
+          role="tablist"
+          aria-label="Forma de pago"
+        >
           <button
             type="button"
             role="tab"
             aria-selected={currency === "USD"}
             onClick={() => switchCurrency("USD")}
-            className={`h-10 rounded-xl text-sm font-bold transition-colors ${currency === "USD" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600"}`}
+            className={`h-10 rounded-xl text-xs font-bold transition-colors sm:text-sm ${currency === "USD" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600"}`}
           >
             💵 Divisa ($)
           </button>
@@ -159,17 +201,28 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
             role="tab"
             aria-selected={currency === "BS"}
             onClick={() => switchCurrency("BS")}
-            className={`h-10 rounded-xl text-sm font-bold transition-colors ${currency === "BS" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600"}`}
+            className={`h-10 rounded-xl text-xs font-bold transition-colors sm:text-sm ${currency === "BS" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600"}`}
           >
-            🇻🇪 Bolívares (Bs.)
+            🇻🇪 Bolívares
           </button>
+          {coffeeEnabled && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={currency === "COFFEE"}
+              onClick={() => switchCurrency("COFFEE")}
+              className={`h-10 rounded-xl text-xs font-bold transition-colors sm:text-sm ${currency === "COFFEE" ? "bg-white text-amber-800 shadow-sm" : "text-slate-600"}`}
+            >
+              ☕ Café
+            </button>
+          )}
         </div>
 
         {currency === "USD" ? (
           <Field label="Monto abonado ($)">
             <MoneyInput autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} />
           </Field>
-        ) : (
+        ) : currency === "BS" ? (
           <div className="space-y-3">
             <Field label="Monto abonado (Bs.)">
               <div className="relative">
@@ -201,24 +254,92 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
               />
             </Field>
           </div>
+        ) : (
+          <div className="space-y-3">
+            <Field
+              label={`Peso de café entregado (${coffeeUnit})`}
+              hint={coffeeKg ? `Equivale a ${coffeeKg.toFixed(3).replace(".", ",")} kg` : "Ej: 800 gr o 1,5 kg"}
+            >
+              <div className="grid grid-cols-[1fr_auto] gap-2">
+                <input
+                  autoFocus
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder={coffeeUnit === "gr" ? "Ej: 800" : "Ej: 1,5"}
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className={`${inputClass} h-14 text-2xl font-bold tabular-nums`}
+                />
+                <div className="grid grid-cols-2 rounded-xl border border-slate-300 bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setCoffeeUnit("gr")}
+                    className={`rounded-lg px-3 text-sm font-bold ${coffeeUnit === "gr" ? "bg-white text-amber-800 shadow-sm" : "text-slate-600"}`}
+                  >
+                    gr
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCoffeeUnit("kg")}
+                    className={`rounded-lg px-3 text-sm font-bold ${coffeeUnit === "kg" ? "bg-white text-amber-800 shadow-sm" : "text-slate-600"}`}
+                  >
+                    kg
+                  </button>
+                </div>
+              </div>
+            </Field>
+            <Field
+              label="Precio de 1 kg de café ($)"
+              hint={
+                coffeePricePerKg
+                  ? `Tasa guardada: ${formatUSD(coffeePricePerKg)}/kg (editable)`
+                  : "Configura el precio por kg"
+              }
+            >
+              <div className="relative">
+                <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-base font-semibold text-slate-400">
+                  $
+                </span>
+                <input
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="Ej: 6,00"
+                  value={customCoffeePrice}
+                  onChange={(e) => setCustomCoffeePrice(e.target.value)}
+                  className={`${inputClass} h-11 pl-9 font-semibold tabular-nums`}
+                />
+              </div>
+            </Field>
+          </div>
         )}
 
-        {client.total_debt > 0 && (currency === "USD" || fullBsAmount !== null) && (
-          <button
-            type="button"
-            className="-mt-2 text-sm font-semibold text-emerald-700 underline"
-            onClick={() =>
-              setAmount(
-                currency === "USD"
-                  ? String(client.total_debt).replace(".", ",")
-                  : String(fullBsAmount).replace(".", ","),
-              )
-            }
-          >
-            Paga todo:{" "}
-            {currency === "USD" ? formatUSD(client.total_debt) : formatBs(fullBsAmount ?? 0)}
-          </button>
-        )}
+        {client.total_debt > 0 &&
+          ((currency === "USD") ||
+            (currency === "BS" && fullBsAmount !== null) ||
+            (currency === "COFFEE" && fullCoffeeKg !== null)) && (
+            <button
+              type="button"
+              className="-mt-2 text-sm font-semibold text-emerald-700 underline"
+              onClick={() => {
+                if (currency === "USD") setAmount(String(client.total_debt).replace(".", ","));
+                else if (currency === "BS") setAmount(String(fullBsAmount).replace(".", ","));
+                else if (fullCoffeeKg !== null) {
+                  setAmount(
+                    coffeeUnit === "gr"
+                      ? String(Math.round(fullCoffeeKg * 1000))
+                      : String(fullCoffeeKg).replace(".", ","),
+                  );
+                }
+              }}
+            >
+              Paga todo:{" "}
+              {currency === "USD"
+                ? formatUSD(client.total_debt)
+                : currency === "BS"
+                  ? formatBs(fullBsAmount ?? 0)
+                  : `${(fullCoffeeKg ?? 0).toFixed(3).replace(".", ",")} kg`}
+            </button>
+          )}
 
         <Field label="Nota (opcional)">
           <input

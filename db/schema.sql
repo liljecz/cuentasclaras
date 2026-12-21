@@ -48,11 +48,15 @@ create table if not exists public.settings (
   rate_updated_at     timestamptz,
   currency_base       text not null default 'USD',
   whatsapp_include_bs boolean not null default true,
+  coffee_enabled      boolean not null default false,
+  coffee_price_per_kg numeric(12,2) check (coffee_price_per_kg is null or coffee_price_per_kg > 0),
   pin_hash            text,
   updated_at          timestamptz not null default now()
 );
 
 alter table public.settings add column if not exists whatsapp_include_bs boolean not null default true;
+alter table public.settings add column if not exists coffee_enabled boolean not null default false;
+alter table public.settings add column if not exists coffee_price_per_kg numeric(12,2);
 
 create table if not exists public.clients (
   id           uuid primary key default gen_random_uuid(),
@@ -78,14 +82,31 @@ create table if not exists public.accounts (
 );
 
 create table if not exists public.payments (
-  id          uuid primary key default gen_random_uuid(),
-  user_id     uuid not null references public.users(id) on delete cascade,
-  client_id   uuid not null references public.clients(id) on delete cascade,
-  account_id  uuid references public.accounts(id) on delete set null,
-  amount      numeric(12,2) not null check (amount > 0),
-  note        text,
-  created_at  timestamptz not null default now()
+  id                  uuid primary key default gen_random_uuid(),
+  user_id             uuid not null references public.users(id) on delete cascade,
+  client_id           uuid not null references public.clients(id) on delete cascade,
+  account_id          uuid references public.accounts(id) on delete set null,
+  amount              numeric(12,2) not null check (amount > 0),
+  coffee_kg           numeric(12,4) check (coffee_kg is null or coffee_kg > 0),
+  coffee_price_per_kg numeric(12,2) check (coffee_price_per_kg is null or coffee_price_per_kg > 0),
+  note                text,
+  created_at          timestamptz not null default now()
 );
+
+alter table public.payments add column if not exists coffee_kg numeric(12,4);
+alter table public.payments add column if not exists coffee_price_per_kg numeric(12,2);
+
+create table if not exists public.coffee_sales (
+  id                 uuid primary key default gen_random_uuid(),
+  user_id            uuid not null references public.users(id) on delete cascade,
+  kg_sold            numeric(12,4) not null check (kg_sold > 0),
+  price_per_kg_sold  numeric(12,2) not null check (price_per_kg_sold > 0),
+  total_received_usd numeric(12,2) not null check (total_received_usd > 0),
+  note               text,
+  created_at         timestamptz not null default now()
+);
+
+create index if not exists coffee_sales_user_idx on public.coffee_sales (user_id, created_at desc);
 
 create index if not exists clients_user_idx on public.clients (user_id, lower(name));
 create index if not exists accounts_client_idx on public.accounts (client_id, created_at);
@@ -251,6 +272,7 @@ begin
   delete from public.payments where user_id = p_user_id;
   delete from public.accounts where user_id = p_user_id;
   delete from public.clients  where user_id = p_user_id;
+  delete from public.coffee_sales where user_id = p_user_id;
 
   insert into public.clients (id, user_id, name, phone, initial_debt, total_debt, created_at)
   select id, p_user_id, name, phone, coalesce(initial_debt, 0), 0, coalesce(created_at, now())
@@ -260,16 +282,25 @@ begin
   select id, p_user_id, client_id, description, amount, paid_at, coalesce(created_at, now())
     from jsonb_populate_recordset(null::public.accounts, coalesce(p_data->'accounts', '[]'::jsonb));
 
-  insert into public.payments (id, user_id, client_id, account_id, amount, note, created_at)
-  select id, p_user_id, client_id, account_id, amount, note, coalesce(created_at, now())
+  insert into public.payments (id, user_id, client_id, account_id, amount, coffee_kg, coffee_price_per_kg, note, created_at)
+  select id, p_user_id, client_id, account_id, amount, coffee_kg, coffee_price_per_kg, note, coalesce(created_at, now())
     from jsonb_populate_recordset(null::public.payments, coalesce(p_data->'payments', '[]'::jsonb));
+
+  if p_data ? 'coffee_sales' and jsonb_typeof(p_data->'coffee_sales') = 'array' then
+    insert into public.coffee_sales (id, user_id, kg_sold, price_per_kg_sold, total_received_usd, note, created_at)
+    select id, p_user_id, kg_sold, price_per_kg_sold, total_received_usd, note, coalesce(created_at, now())
+      from jsonb_populate_recordset(null::public.coffee_sales, p_data->'coffee_sales');
+  end if;
 
   if p_data ? 'settings' and jsonb_typeof(p_data->'settings') = 'object' then
     update public.settings
-       set business_name     = coalesce(p_data->'settings'->>'business_name', business_name),
-           exchange_rate_bcv = coalesce((p_data->'settings'->>'exchange_rate_bcv')::numeric, exchange_rate_bcv),
-           rate_updated_at   = coalesce((p_data->'settings'->>'rate_updated_at')::timestamptz, rate_updated_at),
-           updated_at        = now()
+       set business_name       = coalesce(p_data->'settings'->>'business_name', business_name),
+           exchange_rate_bcv   = coalesce((p_data->'settings'->>'exchange_rate_bcv')::numeric, exchange_rate_bcv),
+           rate_updated_at     = coalesce((p_data->'settings'->>'rate_updated_at')::timestamptz, rate_updated_at),
+           whatsapp_include_bs = coalesce((p_data->'settings'->>'whatsapp_include_bs')::boolean, whatsapp_include_bs),
+           coffee_enabled      = coalesce((p_data->'settings'->>'coffee_enabled')::boolean, coffee_enabled),
+           coffee_price_per_kg = coalesce((p_data->'settings'->>'coffee_price_per_kg')::numeric, coffee_price_per_kg),
+           updated_at          = now()
      where user_id = p_user_id;
   end if;
 

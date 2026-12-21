@@ -10,7 +10,7 @@ import {
   SESSION_TTL_SECONDS,
   verifySessionToken,
 } from "@/lib/session";
-import type { Account, BackupData, Client, InviteCode, Payment, Settings, TenantUser } from "@/types";
+import type { Account, BackupData, Client, CoffeeEntry, CoffeeSale, CoffeeStats, InviteCode, Payment, Settings, TenantUser } from "@/types";
 
 // ---------------------------------------------------------------- Helpers
 function friendlyPgError(err: unknown): string {
@@ -59,10 +59,11 @@ function num<T extends object>(row: T, keys: (keyof T)[]): T {
   return copy;
 }
 
-const toSettings = (r: Settings) => num(r, ["exchange_rate_bcv"]);
+const toSettings = (r: Settings) => num(r, ["exchange_rate_bcv", "coffee_price_per_kg"]);
 const toClient = (r: Client) => num(r, ["initial_debt", "total_debt"]);
 const toAccount = (r: Account) => num(r, ["amount", "balance"]);
-const toPayment = (r: Payment) => num(r, ["amount"]);
+const toPayment = (r: Payment) => num(r, ["amount", "coffee_kg", "coffee_price_per_kg"]);
+const toCoffeeSale = (r: CoffeeSale) => num(r, ["kg_sold", "price_per_kg_sold", "total_received_usd"]);
 
 async function setSessionCookie(uid: string, username: string, isAdmin: boolean) {
   const token = await createSessionToken(uid, username, isAdmin);
@@ -231,7 +232,7 @@ export async function signOut(): Promise<void> {
 
 // ---------------------------------------------------------------- Settings & PIN
 const SETTINGS_COLS =
-  "user_id, business_name, exchange_rate_bcv, rate_updated_at, currency_base, whatsapp_include_bs, updated_at";
+  "user_id, business_name, exchange_rate_bcv, rate_updated_at, currency_base, whatsapp_include_bs, coffee_enabled, coffee_price_per_kg, updated_at";
 
 export async function fetchSettings(): Promise<Settings> {
   const user = await requireAuth();
@@ -246,7 +247,9 @@ export async function fetchSettings(): Promise<Settings> {
 }
 
 export async function updateSettings(
-  patch: Partial<Pick<Settings, "business_name" | "exchange_rate_bcv" | "whatsapp_include_bs">>,
+  patch: Partial<
+    Pick<Settings, "business_name" | "exchange_rate_bcv" | "whatsapp_include_bs" | "coffee_enabled" | "coffee_price_per_kg">
+  >,
 ) {
   const user = await requireAuth();
   await runQuery(async () => {
@@ -266,6 +269,18 @@ export async function updateSettings(
     if ("whatsapp_include_bs" in patch && patch.whatsapp_include_bs !== undefined) {
       await db.query("update public.settings set whatsapp_include_bs = $1, updated_at = now() where user_id = $2", [
         patch.whatsapp_include_bs,
+        user.id,
+      ]);
+    }
+    if ("coffee_enabled" in patch && patch.coffee_enabled !== undefined) {
+      await db.query("update public.settings set coffee_enabled = $1, updated_at = now() where user_id = $2", [
+        patch.coffee_enabled,
+        user.id,
+      ]);
+    }
+    if ("coffee_price_per_kg" in patch) {
+      await db.query("update public.settings set coffee_price_per_kg = $1, updated_at = now() where user_id = $2", [
+        patch.coffee_price_per_kg ?? null,
         user.id,
       ]);
     }
@@ -460,13 +475,22 @@ export async function addPayment(
   amount: number,
   note: string | null,
   accountId: string | null,
+  coffee?: { kg: number; pricePerKg: number } | null,
 ): Promise<void> {
   const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
     await db.query(
-      "insert into public.payments (user_id, client_id, amount, note, account_id) values ($1, $2, $3, $4, $5)",
-      [user.id, clientId, amount, note?.trim() || null, accountId],
+      "insert into public.payments (user_id, client_id, amount, note, account_id, coffee_kg, coffee_price_per_kg) values ($1, $2, $3, $4, $5, $6, $7)",
+      [
+        user.id,
+        clientId,
+        amount,
+        note?.trim() || null,
+        accountId,
+        coffee?.kg ?? null,
+        coffee?.pricePerKg ?? null,
+      ],
     );
   });
 }
@@ -495,16 +519,79 @@ export async function closeAll(clientId: string, note?: string): Promise<void> {
   });
 }
 
+// ---------------------------------------------------------------- Café (inventario y ventas)
+export async function fetchCoffeeStatsAction(): Promise<CoffeeStats> {
+  const user = await requireAuth();
+  return runQuery(async () => {
+    const db = await getDb();
+    const [entriesRes, salesRes] = await Promise.all([
+      db.query<CoffeeEntry>(
+        `select p.id, p.client_id, c.name as client_name, p.amount, p.coffee_kg, p.coffee_price_per_kg, p.note, p.created_at
+           from public.payments p
+           join public.clients c on c.id = p.client_id
+          where p.user_id = $1 and p.coffee_kg is not null
+          order by p.created_at desc, p.id desc`,
+        [user.id],
+      ),
+      db.query<CoffeeSale>(
+        "select id, kg_sold, price_per_kg_sold, total_received_usd, note, created_at from public.coffee_sales where user_id = $1 order by created_at desc, id desc",
+        [user.id],
+      ),
+    ]);
+    const entries = entriesRes.rows.map((e) => num(e, ["amount", "coffee_kg", "coffee_price_per_kg"]));
+    const sales = salesRes.rows.map(toCoffeeSale);
+    const total_received_kg = Math.round(entries.reduce((s, e) => s + e.coffee_kg, 0) * 10000) / 10000;
+    const total_received_usd = Math.round(entries.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+    const total_sold_kg = Math.round(sales.reduce((s, x) => s + x.kg_sold, 0) * 10000) / 10000;
+    const total_sold_usd = Math.round(sales.reduce((s, x) => s + x.total_received_usd, 0) * 100) / 100;
+    const stock_kg = Math.max(0, Math.round((total_received_kg - total_sold_kg) * 10000) / 10000);
+    return {
+      total_received_kg,
+      total_received_usd,
+      total_sold_kg,
+      total_sold_usd,
+      stock_kg,
+      entries,
+      sales,
+    };
+  });
+}
+
+export async function addCoffeeSaleAction(input: {
+  kgSold: number;
+  pricePerKgSold: number;
+  totalReceivedUsd: number;
+  note?: string;
+}): Promise<void> {
+  const user = await requireAuth();
+  await runQuery(async () => {
+    const db = await getDb();
+    await db.query(
+      "insert into public.coffee_sales (user_id, kg_sold, price_per_kg_sold, total_received_usd, note) values ($1, $2, $3, $4, $5)",
+      [user.id, input.kgSold, input.pricePerKgSold, input.totalReceivedUsd, input.note?.trim() || null],
+    );
+  });
+}
+
+export async function deleteCoffeeSaleAction(id: string): Promise<void> {
+  const user = await requireAuth();
+  await runQuery(async () => {
+    const db = await getDb();
+    await db.query("delete from public.coffee_sales where id = $1 and user_id = $2", [id, user.id]);
+  });
+}
+
 // ---------------------------------------------------------------- Backup & Restore (aislado por tenant)
 export async function exportFullBackupAction(): Promise<BackupData> {
   const user = await requireAuth();
   return runQuery(async () => {
     const db = await getDb();
-    const [settingsRes, clientsRes, accountsRes, paymentsRes] = await Promise.all([
+    const [settingsRes, clientsRes, accountsRes, paymentsRes, salesRes] = await Promise.all([
       db.query<Settings>(`select ${SETTINGS_COLS} from public.settings where user_id = $1`, [user.id]),
       db.query<Client>("select * from public.clients where user_id = $1 order by created_at, id", [user.id]),
       db.query<Account>("select * from public.accounts where user_id = $1 order by created_at, id", [user.id]),
       db.query<Payment>("select * from public.payments where user_id = $1 order by created_at, id", [user.id]),
+      db.query<CoffeeSale>("select id, kg_sold, price_per_kg_sold, total_received_usd, note, created_at from public.coffee_sales where user_id = $1 order by created_at, id", [user.id]),
     ]);
     const settings = toSettings(settingsRes.rows[0]);
     return {
@@ -516,10 +603,14 @@ export async function exportFullBackupAction(): Promise<BackupData> {
         exchange_rate_bcv: settings.exchange_rate_bcv,
         rate_updated_at: settings.rate_updated_at,
         currency_base: settings.currency_base,
+        whatsapp_include_bs: settings.whatsapp_include_bs,
+        coffee_enabled: settings.coffee_enabled,
+        coffee_price_per_kg: settings.coffee_price_per_kg,
       },
       clients: clientsRes.rows.map(toClient),
       accounts: accountsRes.rows.map(toAccount),
       payments: paymentsRes.rows.map(toPayment),
+      coffee_sales: salesRes.rows.map(toCoffeeSale),
     };
   });
 }

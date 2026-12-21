@@ -204,6 +204,9 @@ const backupSchema = z.object({
       exchange_rate_bcv: z.union([numCoerce, z.null()]).optional(),
       rate_updated_at: z.string().nullable().optional(),
       currency_base: z.string().optional(),
+      whatsapp_include_bs: z.boolean().optional(),
+      coffee_enabled: z.boolean().optional(),
+      coffee_price_per_kg: z.union([numCoerce, z.null()]).optional(),
     })
     .optional(),
   clients: z.array(
@@ -234,10 +237,25 @@ const backupSchema = z.object({
       client_id: uuidSchema,
       account_id: uuidSchema.nullable().optional().default(null),
       amount: numCoerce.refine((n) => n > 0, "Monto debe ser > 0"),
+      coffee_kg: z.union([numCoerce, z.null()]).optional().default(null),
+      coffee_price_per_kg: z.union([numCoerce, z.null()]).optional().default(null),
       note: z.string().nullable().optional().default(null),
       created_at: z.string(),
     }),
   ),
+  coffee_sales: z
+    .array(
+      z.object({
+        id: uuidSchema,
+        kg_sold: numCoerce.refine((n) => n > 0, "Kg debe ser > 0"),
+        price_per_kg_sold: numCoerce.refine((n) => n > 0, "Precio debe ser > 0"),
+        total_received_usd: numCoerce.refine((n) => n > 0, "Total debe ser > 0"),
+        note: z.string().nullable().optional().default(null),
+        created_at: z.string(),
+      }),
+    )
+    .optional()
+    .default([]),
 });
 
 export type ValidatedBackup = z.infer<typeof backupSchema>;

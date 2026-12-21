@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ClientFormModal } from "@/components/client-form-modal";
+import { StreetPlusCoffeeModal, TotalWithCoffeeModal } from "@/components/coffee-stats-modals";
 import { useSettings } from "@/components/settings-provider";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { ErrorBox, FullScreenLoader } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { deleteClient, fetchClients, syncBcvRateAction } from "@/lib/data";
+import { deleteClient, fetchClients, fetchCoffeeStatsAction, syncBcvRateAction } from "@/lib/data";
 import { formatBs, formatUSD, toBs } from "@/lib/money";
 import { formatPhone } from "@/lib/phone";
 import { useLoader } from "@/lib/use-loader";
@@ -23,7 +24,11 @@ const normalizeText = (s: string) =>
 
 export default function DashboardPage() {
   const { data: clients, error, loading, reload } = useLoader(fetchClients, "clients");
-  const { rate, reload: reloadSettings } = useSettings();
+  const { rate, coffeeEnabled, coffeePricePerKg, reload: reloadSettings } = useSettings();
+  const { data: coffeeStats } = useLoader(
+    () => (coffeeEnabled ? fetchCoffeeStatsAction() : Promise.resolve(undefined)),
+    `coffee-dash-${coffeeEnabled}`,
+  );
   const toast = useToast();
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<Tab>("debt");
@@ -32,6 +37,7 @@ export default function DashboardPage() {
   const [deletingClient, setDeletingClient] = useState<Client | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [syncingBcv, setSyncingBcv] = useState(false);
+  const [coffeeModal, setCoffeeModal] = useState<"street" | "total" | null>(null);
 
   const { totalReceivable, debtors, clear, creditCount } = useMemo(() => {
     const list = clients ?? [];
@@ -91,6 +97,33 @@ export default function DashboardPage() {
               {debtors.length} {debtors.length === 1 ? "cliente debe" : "clientes deben"}
             </span>
           </div>
+
+          {coffeeEnabled && (
+            <div className="mt-3 border-t border-white/15 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100">
+                <span>
+                  ☕ Café: <strong>{coffeePricePerKg ? `${formatUSD(coffeePricePerKg)}/kg` : "Sin precio"}</strong> · En
+                  posesión: <strong>{(coffeeStats?.stock_kg ?? 0).toFixed(2).replace(".", ",")} kg</strong>
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCoffeeModal("street")}
+                    className="rounded-lg bg-white/15 px-2.5 py-1 font-semibold text-white hover:bg-white/25"
+                  >
+                    📊 Calle + Café
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCoffeeModal("total")}
+                    className="rounded-lg bg-white/15 px-2.5 py-1 font-semibold text-white hover:bg-white/25"
+                  >
+                    💰 Total + Café
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -190,6 +223,22 @@ export default function DashboardPage() {
           }
         }}
       />
+      {coffeeEnabled && (
+        <>
+          <StreetPlusCoffeeModal
+            open={coffeeModal === "street"}
+            onClose={() => setCoffeeModal(null)}
+            totalReceivable={totalReceivable}
+            stats={coffeeStats}
+          />
+          <TotalWithCoffeeModal
+            open={coffeeModal === "total"}
+            onClose={() => setCoffeeModal(null)}
+            totalReceivable={totalReceivable}
+            stats={coffeeStats}
+          />
+        </>
+      )}
     </div>
   );
 }

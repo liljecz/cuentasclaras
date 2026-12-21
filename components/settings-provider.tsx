@@ -10,6 +10,8 @@ interface Ctx {
   rate: number | null;
   businessName: string;
   whatsappIncludeBs: boolean;
+  coffeeEnabled: boolean;
+  coffeePricePerKg: number | null;
   isAdmin: boolean;
   username: string;
   reload: () => void;
@@ -20,6 +22,8 @@ const SettingsContext = createContext<Ctx>({
   rate: null,
   businessName: "CuentasClaras",
   whatsappIncludeBs: true,
+  coffeeEnabled: false,
+  coffeePricePerKg: null,
   isAdmin: false,
   username: "",
   reload: () => {},
@@ -53,6 +57,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         rate: data?.exchange_rate_bcv ?? null,
         businessName: data?.business_name || "CuentasClaras",
         whatsappIncludeBs: data?.whatsapp_include_bs ?? true,
+        coffeeEnabled: Boolean(data?.coffee_enabled),
+        coffeePricePerKg: data?.coffee_price_per_kg ?? null,
         isAdmin: Boolean(data?.is_admin),
         username: data?.username || "",
         reload,

@@ -53,6 +53,8 @@ function BusinessAndRateCard() {
   const [name, setName] = useState<string | null>(null);
   const [rateInput, setRateInput] = useState<string | null>(null);
   const [includeBsInput, setIncludeBsInput] = useState<boolean | null>(null);
+  const [coffeeEnabledInput, setCoffeeEnabledInput] = useState<boolean | null>(null);
+  const [coffeePriceInput, setCoffeePriceInput] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
@@ -60,6 +62,9 @@ function BusinessAndRateCard() {
   const currentRate =
     rateInput ?? (settings?.exchange_rate_bcv ? String(settings.exchange_rate_bcv).replace(".", ",") : "");
   const currentIncludeBs = includeBsInput ?? settings?.whatsapp_include_bs ?? true;
+  const currentCoffeeEnabled = coffeeEnabledInput ?? settings?.coffee_enabled ?? false;
+  const currentCoffeePrice =
+    coffeePriceInput ?? (settings?.coffee_price_per_kg ? String(settings.coffee_price_per_kg).replace(".", ",") : "");
 
   const onSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,16 +73,24 @@ function BusinessAndRateCard() {
     if (currentRate.trim() && (!parsedRate || parsedRate <= 0)) {
       return toast.error("La tasa BCV debe ser un número mayor a 0");
     }
+    const parsedCoffeePrice = currentCoffeePrice.trim() ? parseAmount(currentCoffeePrice) : null;
+    if (currentCoffeeEnabled && currentCoffeePrice.trim() && (!parsedCoffeePrice || parsedCoffeePrice <= 0)) {
+      return toast.error("El precio por kg de café debe ser mayor a 0");
+    }
     setSaving(true);
     try {
       await updateSettings({
         business_name: currentName.trim(),
         exchange_rate_bcv: parsedRate,
         whatsapp_include_bs: currentIncludeBs,
+        coffee_enabled: currentCoffeeEnabled,
+        coffee_price_per_kg: parsedCoffeePrice,
       });
       setName(null);
       setRateInput(null);
       setIncludeBsInput(null);
+      setCoffeeEnabledInput(null);
+      setCoffeePriceInput(null);
       reload();
       toast.success("Configuración guardada");
     } catch (err) {
@@ -157,6 +170,37 @@ function BusinessAndRateCard() {
           />
           Incluir conversión en Bs. ($ y Bs.) por defecto en mensajes de WhatsApp
         </label>
+
+        <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
+          <label className="flex cursor-pointer items-center gap-2.5 text-sm font-bold text-slate-800">
+            <input
+              type="checkbox"
+              checked={currentCoffeeEnabled}
+              onChange={(e) => setCoffeeEnabledInput(e.target.checked)}
+              className="size-4 accent-amber-700"
+            />
+            ☕ Activar módulo de pagos y contabilidad en Café (kg / gr)
+          </label>
+          <p className="text-xs text-slate-600">
+            Si no recibes café como forma de pago, déjalo desmarcado para mantener la interfaz limpia.
+          </p>
+          {currentCoffeeEnabled && (
+            <Field label="Precio de 1 kg de café ($ USD)" hint="Ej: 6,00 — se usa al recibir abonos en café">
+              <div className="relative max-w-xs">
+                <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-sm font-semibold text-slate-400">
+                  $
+                </span>
+                <Input
+                  inputMode="decimal"
+                  value={currentCoffeePrice}
+                  onChange={(e) => setCoffeePriceInput(e.target.value)}
+                  placeholder="Ej: 6,00"
+                  className="pl-9 font-bold tabular-nums"
+                />
+              </div>
+            </Field>
+          )}
+        </div>
 
         <Button type="submit" size="md" loading={saving}>
           Guardar cambios
