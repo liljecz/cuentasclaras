@@ -7,7 +7,7 @@ import { Modal } from "./ui/modal";
 import { useToast } from "./ui/toast";
 import { useSettings } from "./settings-provider";
 import { addAccount, addPayment } from "@/lib/data";
-import { formatDate, formatDual, formatUSD, parseAmount } from "@/lib/money";
+import { formatBs, formatDate, formatDual, formatUSD, parseAmount } from "@/lib/money";
 import type { Account, Client } from "@/types";
 
 interface BaseProps {
@@ -80,26 +80,51 @@ export function AccountFormModal({ open, onClose, client, onSaved }: BaseProps) 
 
 const QUICK_NOTES = ["Efectivo $", "Pago Móvil", "Transferencia", "Zelle", "Efectivo Bs.", "Binance"];
 
-/** Registrar abono (pago parcial o total). */
+/** Registrar abono (pago parcial o total, en divisa $ o en Bs.). */
 export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccounts }: BaseProps & { pendingAccounts: Account[] }) {
+  const { rate: defaultRate } = useSettings();
+  const [currency, setCurrency] = useState<"USD" | "BS">("USD");
   const [amount, setAmount] = useState("");
+  const [customRate, setCustomRate] = useState(() => (defaultRate ? String(defaultRate).replace(".", ",") : ""));
   const [note, setNote] = useState("");
   const [target, setTarget] = useState<string>("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
-  const { rate } = useSettings();
 
-  const value = parseAmount(amount);
-  const next = client.total_debt - (value ?? 0);
+  const rawValue = parseAmount(amount);
+  const activeRate = parseAmount(customRate) ?? defaultRate;
+  const usdValue =
+    currency === "USD"
+      ? rawValue
+      : rawValue && activeRate && activeRate > 0
+        ? Math.round((rawValue / activeRate) * 100) / 100
+        : null;
+  const next = client.total_debt - (usdValue ?? 0);
+
+  const switchCurrency = (nextCurrency: "USD" | "BS") => {
+    if (nextCurrency === currency) return;
+    setCurrency(nextCurrency);
+    setAmount("");
+    setError(null);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!value || value <= 0) return setError("Escribe el monto del abono");
+    if (!rawValue || rawValue <= 0) return setError("Escribe el monto del abono");
+    if (currency === "BS" && (!activeRate || activeRate <= 0)) {
+      return setError("Ingresa una tasa válida para convertir los Bolívares");
+    }
+    if (!usdValue || usdValue <= 0) return setError("El monto equivalente en divisa debe ser mayor a $0,00");
+
     setSaving(true);
     setError(null);
+    const bsDetail =
+      currency === "BS" && activeRate ? `${formatBs(rawValue)} (tasa ${String(activeRate).replace(".", ",")})` : null;
+    const fullNote = [note.trim(), bsDetail].filter(Boolean).join(" · ") || null;
+
     try {
-      await addPayment(client.id, value, note, target || null);
+      await addPayment(client.id, usdValue, fullNote, target || null);
       toast.success("Abono registrado");
       onSaved();
     } catch (err) {
@@ -108,19 +133,86 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
     }
   };
 
+  const fullBsAmount =
+    defaultRate || activeRate ? Math.round(client.total_debt * (activeRate ?? defaultRate ?? 0) * 100) / 100 : null;
+
   return (
     <Modal open={open} onClose={onClose} title="Registrar abono">
       <form onSubmit={submit} className="space-y-4">
-        <Field label="Monto abonado">
-          <MoneyInput autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} />
-        </Field>
-        {client.total_debt > 0 && (
+        {/* Selector de moneda */}
+        <div className="grid grid-cols-2 rounded-2xl bg-slate-100 p-1" role="tablist" aria-label="Moneda del abono">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={currency === "USD"}
+            onClick={() => switchCurrency("USD")}
+            className={`h-10 rounded-xl text-sm font-bold transition-colors ${currency === "USD" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600"}`}
+          >
+            💵 Divisa ($)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={currency === "BS"}
+            onClick={() => switchCurrency("BS")}
+            className={`h-10 rounded-xl text-sm font-bold transition-colors ${currency === "BS" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600"}`}
+          >
+            🇻🇪 Bolívares (Bs.)
+          </button>
+        </div>
+
+        {currency === "USD" ? (
+          <Field label="Monto abonado ($)">
+            <MoneyInput autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </Field>
+        ) : (
+          <div className="space-y-3">
+            <Field label="Monto abonado (Bs.)">
+              <div className="relative">
+                <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-base font-semibold text-slate-400">
+                  Bs.
+                </span>
+                <input
+                  autoFocus
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="0,00"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className={`${inputClass} h-14 pl-12 text-2xl font-bold tabular-nums`}
+                />
+              </div>
+            </Field>
+            <Field
+              label="Tasa de cambio (Bs. por $1)"
+              hint={defaultRate ? `Tasa guardada: ${defaultRate} (puedes cambiarla para este pago)` : "Ingresa la tasa del día"}
+            >
+              <input
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="Ej: 68,50"
+                value={customRate}
+                onChange={(e) => setCustomRate(e.target.value)}
+                className={`${inputClass} h-11 font-semibold tabular-nums`}
+              />
+            </Field>
+          </div>
+        )}
+
+        {client.total_debt > 0 && (currency === "USD" || fullBsAmount !== null) && (
           <button
             type="button"
             className="-mt-2 text-sm font-semibold text-emerald-700 underline"
-            onClick={() => setAmount(String(client.total_debt).replace(".", ","))}
+            onClick={() =>
+              setAmount(
+                currency === "USD"
+                  ? String(client.total_debt).replace(".", ",")
+                  : String(fullBsAmount).replace(".", ","),
+              )
+            }
           >
-            Paga todo: {formatUSD(client.total_debt)}
+            Paga todo:{" "}
+            {currency === "USD" ? formatUSD(client.total_debt) : formatBs(fullBsAmount ?? 0)}
           </button>
         )}
 
@@ -129,7 +221,7 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
             value={note}
             onChange={(e) => setNote(e.target.value)}
             className={`${inputClass} h-12`}
-            placeholder="Ej: Pago Móvil ref 1234"
+            placeholder={currency === "BS" ? "Ej: Pago Móvil ref 1234" : "Ej: Efectivo / Zelle"}
           />
         </Field>
         <div className="-mt-2 flex flex-wrap gap-2">
@@ -160,11 +252,14 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
 
         <div className="rounded-2xl bg-slate-100 p-4 text-sm">
           <Row label="Saldo actual" value={formatUSD(client.total_debt)} />
-          <Row label="Abono" value={`− ${formatUSD(value ?? 0)}`} />
+          {currency === "BS" && rawValue ? (
+            <Row label="Monto en Bs." value={formatBs(rawValue)} />
+          ) : null}
+          <Row label="Abono en divisa" value={`− ${formatUSD(usdValue ?? 0)}`} />
           <div className="my-2 border-t border-slate-300" />
           <Row
             label={next < 0 ? "Saldo a favor" : "Nuevo saldo pendiente"}
-            value={next < 0 ? formatUSD(-next) : formatDual(next, rate)}
+            value={next < 0 ? formatUSD(-next) : formatDual(next, activeRate)}
             strong
           />
         </div>
