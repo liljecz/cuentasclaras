@@ -1,10 +1,31 @@
 export interface Settings {
-  id: number;
+  user_id: string;
   business_name: string;
   exchange_rate_bcv: number | null;
   rate_updated_at: string | null;
   currency_base: string;
   updated_at: string;
+  is_admin?: boolean;
+  username?: string;
+}
+
+export interface TenantUser {
+  id: string;
+  username: string;
+  business_name: string;
+  is_active: boolean;
+  is_admin: boolean;
+  clients_count: number;
+  created_at: string;
+}
+
+export interface InviteCode {
+  code: string;
+  note: string | null;
+  max_uses: number;
+  uses: number;
+  is_active: boolean;
+  created_at: string;
 }
 
 export interface Client {

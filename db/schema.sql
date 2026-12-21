@@ -1,22 +1,29 @@
 -- =====================================================================
--- CuentasClaras — Esquema PostgreSQL estándar (14 / 15 / 16 / 17)
--- Nota: La aplicación ejecuta este esquema automáticamente al iniciar,
--- por lo que NO necesitas correrlo a mano en Dokploy (es 100% idempotente).
--- =====================================================================
---
--- REGLA ÚNICA DE SALDO
---   total_debt (cliente) = SUMA(accounts.amount) − SUMA(payments.amount)
---
--- Asignación de abonos a notas:
---   1. Abonos dirigidos (account_id) cubren primero su nota. El excedente
---      pasa al pozo general.
---   2. Abonos generales (account_id null) + excedentes se aplican FIFO
---      a las notas más antiguas.
---   3. Nota con balance <= 0  →  is_paid = true, paid_at = fecha.
+-- CuentasClaras — Esquema PostgreSQL Multi-Tenant
+-- Cada usuario (negocio) tiene sus datos 100% aislados por user_id.
+-- Se ejecuta automáticamente al iniciar el servidor (idempotente).
 -- =====================================================================
 
+create table if not exists public.users (
+  id            uuid primary key default gen_random_uuid(),
+  username      text not null unique check (length(trim(username)) >= 3),
+  password_hash text not null,
+  is_active     boolean not null default true,
+  is_admin      boolean not null default false,
+  created_at    timestamptz not null default now()
+);
+
+create table if not exists public.invite_codes (
+  code       text primary key,
+  note       text,
+  max_uses   int not null default 1 check (max_uses >= 1),
+  uses       int not null default 0 check (uses >= 0),
+  is_active  boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
 create table if not exists public.settings (
-  id                int primary key default 1 check (id = 1),
+  user_id           uuid primary key references public.users(id) on delete cascade,
   business_name     text not null default 'Mi Negocio',
   exchange_rate_bcv numeric(14,4) check (exchange_rate_bcv is null or exchange_rate_bcv > 0),
   rate_updated_at   timestamptz,
@@ -24,19 +31,21 @@ create table if not exists public.settings (
   pin_hash          text,
   updated_at        timestamptz not null default now()
 );
-insert into public.settings (id) values (1) on conflict (id) do nothing;
 
 create table if not exists public.clients (
   id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null references public.users(id) on delete cascade,
   name         text not null check (length(trim(name)) > 0),
-  phone        text not null unique check (phone ~ '^\+[1-9][0-9]{7,14}$'),
+  phone        text not null check (phone ~ '^\+[1-9][0-9]{7,14}$'),
   initial_debt numeric(12,2) not null default 0 check (initial_debt >= 0),
   total_debt   numeric(12,2) not null default 0,
-  created_at   timestamptz not null default now()
+  created_at   timestamptz not null default now(),
+  unique (user_id, phone)
 );
 
 create table if not exists public.accounts (
   id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references public.users(id) on delete cascade,
   client_id   uuid not null references public.clients(id) on delete cascade,
   description text not null check (length(trim(description)) > 0),
   amount      numeric(12,2) not null check (amount > 0),
@@ -48,6 +57,7 @@ create table if not exists public.accounts (
 
 create table if not exists public.payments (
   id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references public.users(id) on delete cascade,
   client_id   uuid not null references public.clients(id) on delete cascade,
   account_id  uuid references public.accounts(id) on delete set null,
   amount      numeric(12,2) not null check (amount > 0),
@@ -55,12 +65,15 @@ create table if not exists public.payments (
   created_at  timestamptz not null default now()
 );
 
+create index if not exists clients_user_idx on public.clients (user_id, lower(name));
 create index if not exists accounts_client_idx on public.accounts (client_id, created_at);
+create index if not exists accounts_user_idx on public.accounts (user_id);
 create index if not exists payments_client_idx on public.payments (client_id, created_at);
+create index if not exists payments_user_idx on public.payments (user_id);
 create index if not exists payments_account_idx on public.payments (account_id);
 
 -- ---------------------------------------------------------------------
--- RECÁLCULO DE SALDOS (FIFO + abonos dirigidos)
+-- RECÁLCULO DE SALDOS (FIFO + abonos dirigidos, por cliente)
 -- ---------------------------------------------------------------------
 create or replace function public.recalc_client(p_client_id uuid)
 returns void
@@ -149,22 +162,22 @@ create trigger payments_recalc
   for each row execute function public.trg_recalc();
 
 -- ---------------------------------------------------------------------
--- FUNCIONES TRANSACCIONALES
+-- FUNCIONES TRANSACCIONALES (aisladas por p_user_id)
 -- ---------------------------------------------------------------------
-create or replace function public.create_client(p_name text, p_phone text, p_initial_debt numeric default 0)
+create or replace function public.create_client(p_user_id uuid, p_name text, p_phone text, p_initial_debt numeric default 0)
 returns public.clients
 language plpgsql
 as $$
 declare
   v_client public.clients;
 begin
-  insert into public.clients (name, phone, initial_debt)
-  values (trim(p_name), p_phone, coalesce(p_initial_debt, 0))
+  insert into public.clients (user_id, name, phone, initial_debt)
+  values (p_user_id, trim(p_name), p_phone, coalesce(p_initial_debt, 0))
   returning * into v_client;
 
   if coalesce(p_initial_debt, 0) > 0 then
-    insert into public.accounts (client_id, description, amount)
-    values (v_client.id, 'Deuda inicial migrada', p_initial_debt);
+    insert into public.accounts (user_id, client_id, description, amount)
+    values (p_user_id, v_client.id, 'Deuda inicial migrada', p_initial_debt);
   end if;
 
   select * into v_client from public.clients where id = v_client.id;
@@ -172,39 +185,39 @@ begin
 end;
 $$;
 
-create or replace function public.close_account(p_account_id uuid, p_note text default null)
+create or replace function public.close_account(p_user_id uuid, p_account_id uuid, p_note text default null)
 returns void
 language plpgsql
 as $$
 declare
   v_acc public.accounts;
 begin
-  select * into v_acc from public.accounts where id = p_account_id for update;
+  select * into v_acc from public.accounts where id = p_account_id and user_id = p_user_id for update;
   if not found then raise exception 'Cuenta no encontrada'; end if;
   if v_acc.balance > 0 then
-    insert into public.payments (client_id, account_id, amount, note)
-    values (v_acc.client_id, v_acc.id, v_acc.balance, coalesce(nullif(trim(p_note), ''), 'Cierre con check'));
+    insert into public.payments (user_id, client_id, account_id, amount, note)
+    values (p_user_id, v_acc.client_id, v_acc.id, v_acc.balance, coalesce(nullif(trim(p_note), ''), 'Cierre con check'));
   end if;
 end;
 $$;
 
-create or replace function public.close_all(p_client_id uuid, p_note text default null)
+create or replace function public.close_all(p_user_id uuid, p_client_id uuid, p_note text default null)
 returns void
 language plpgsql
 as $$
 declare
   v_debt numeric;
 begin
-  select total_debt into v_debt from public.clients where id = p_client_id for update;
+  select total_debt into v_debt from public.clients where id = p_client_id and user_id = p_user_id for update;
   if not found then raise exception 'Cliente no encontrado'; end if;
   if v_debt > 0 then
-    insert into public.payments (client_id, amount, note)
-    values (p_client_id, v_debt, coalesce(nullif(trim(p_note), ''), 'Deuda saldada (check)'));
+    insert into public.payments (user_id, client_id, amount, note)
+    values (p_user_id, p_client_id, v_debt, coalesce(nullif(trim(p_note), ''), 'Deuda saldada (check)'));
   end if;
 end;
 $$;
 
-create or replace function public.restore_backup(p_data jsonb)
+create or replace function public.restore_backup(p_user_id uuid, p_data jsonb)
 returns jsonb
 language plpgsql
 as $$
@@ -213,20 +226,20 @@ declare
 begin
   perform set_config('app.skip_recalc', 'on', true);
 
-  delete from public.payments where true;
-  delete from public.accounts where true;
-  delete from public.clients  where true;
+  delete from public.payments where user_id = p_user_id;
+  delete from public.accounts where user_id = p_user_id;
+  delete from public.clients  where user_id = p_user_id;
 
-  insert into public.clients (id, name, phone, initial_debt, total_debt, created_at)
-  select id, name, phone, coalesce(initial_debt, 0), 0, coalesce(created_at, now())
+  insert into public.clients (id, user_id, name, phone, initial_debt, total_debt, created_at)
+  select id, p_user_id, name, phone, coalesce(initial_debt, 0), 0, coalesce(created_at, now())
     from jsonb_populate_recordset(null::public.clients, coalesce(p_data->'clients', '[]'::jsonb));
 
-  insert into public.accounts (id, client_id, description, amount, paid_at, created_at)
-  select id, client_id, description, amount, paid_at, coalesce(created_at, now())
+  insert into public.accounts (id, user_id, client_id, description, amount, paid_at, created_at)
+  select id, p_user_id, client_id, description, amount, paid_at, coalesce(created_at, now())
     from jsonb_populate_recordset(null::public.accounts, coalesce(p_data->'accounts', '[]'::jsonb));
 
-  insert into public.payments (id, client_id, account_id, amount, note, created_at)
-  select id, client_id, account_id, amount, note, coalesce(created_at, now())
+  insert into public.payments (id, user_id, client_id, account_id, amount, note, created_at)
+  select id, p_user_id, client_id, account_id, amount, note, coalesce(created_at, now())
     from jsonb_populate_recordset(null::public.payments, coalesce(p_data->'payments', '[]'::jsonb));
 
   if p_data ? 'settings' and jsonb_typeof(p_data->'settings') = 'object' then
@@ -235,19 +248,19 @@ begin
            exchange_rate_bcv = coalesce((p_data->'settings'->>'exchange_rate_bcv')::numeric, exchange_rate_bcv),
            rate_updated_at   = coalesce((p_data->'settings'->>'rate_updated_at')::timestamptz, rate_updated_at),
            updated_at        = now()
-     where id = 1;
+     where user_id = p_user_id;
   end if;
 
   perform set_config('app.skip_recalc', 'off', true);
 
-  for v_id in select id from public.clients loop
+  for v_id in select id from public.clients where user_id = p_user_id loop
     perform public.recalc_client(v_id);
   end loop;
 
   return jsonb_build_object(
-    'clients',  (select count(*) from public.clients),
-    'accounts', (select count(*) from public.accounts),
-    'payments', (select count(*) from public.payments)
+    'clients',  (select count(*) from public.clients where user_id = p_user_id),
+    'accounts', (select count(*) from public.accounts where user_id = p_user_id),
+    'payments', (select count(*) from public.payments where user_id = p_user_id)
   );
 end;
 $$;

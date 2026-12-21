@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -48,7 +49,7 @@ export default function LoginPage() {
               type="text"
               autoComplete="username"
               required
-              placeholder="admin"
+              placeholder="tu-usuario"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
             />
@@ -70,6 +71,12 @@ export default function LoginPage() {
           <Button type="submit" size="lg" className="w-full" loading={loading}>
             Entrar
           </Button>
+          <p className="pt-1 text-center text-sm text-slate-500">
+            ¿Tienes un código de invitación?{" "}
+            <Link href="/registro" className="font-semibold text-emerald-700 underline">
+              Crear cuenta
+            </Link>
+          </p>
         </div>
       </form>
     </main>

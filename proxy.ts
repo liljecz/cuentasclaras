@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isAppConfigured, SESSION_COOKIE, verifySessionToken } from "@/lib/session";
 
+const PUBLIC_PATHS = ["/login", "/registro"];
+
 /** Protege todas las rutas: sin cookie de sesión válida → /login. */
 export async function proxy(request: NextRequest) {
   if (!isAppConfigured()) return NextResponse.next();
@@ -8,15 +10,22 @@ export async function proxy(request: NextRequest) {
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   const session = await verifySessionToken(token);
   const isAuthenticated = Boolean(session);
-  const isLogin = request.nextUrl.pathname.startsWith("/login");
+  const pathname = request.nextUrl.pathname;
+  const isPublic = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
 
-  if (!isAuthenticated && !isLogin) {
+  if (!isAuthenticated && !isPublic) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";
     return NextResponse.redirect(url);
   }
-  if (isAuthenticated && isLogin) {
+  if (isAuthenticated && isPublic) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+  if (isAuthenticated && pathname.startsWith("/admin") && !session?.admin) {
     const url = request.nextUrl.clone();
     url.pathname = "/";
     url.search = "";

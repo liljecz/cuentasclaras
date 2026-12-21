@@ -9,10 +9,19 @@ interface Ctx {
   settings: Settings | undefined;
   rate: number | null;
   businessName: string;
+  isAdmin: boolean;
+  username: string;
   reload: () => void;
 }
 
-const SettingsContext = createContext<Ctx>({ settings: undefined, rate: null, businessName: "CuentasClaras", reload: () => {} });
+const SettingsContext = createContext<Ctx>({
+  settings: undefined,
+  rate: null,
+  businessName: "CuentasClaras",
+  isAdmin: false,
+  username: "",
+  reload: () => {},
+});
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const { data, reload } = useLoader(fetchSettings, "settings");
@@ -22,6 +31,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         settings: data,
         rate: data?.exchange_rate_bcv ?? null,
         businessName: data?.business_name || "CuentasClaras",
+        isAdmin: Boolean(data?.is_admin),
+        username: data?.username || "",
         reload,
       }}
     >

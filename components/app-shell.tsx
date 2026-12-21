@@ -8,12 +8,13 @@ import { useSettings } from "./settings-provider";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { businessName } = useSettings();
+  const { businessName, isAdmin } = useSettings();
   const { lock, pinEnabled } = usePinLock();
 
   const nav = [
     { href: "/", label: "Clientes", icon: "👥", active: pathname === "/" || pathname.startsWith("/clientes") },
     { href: "/configuracion", label: "Respaldo y Config.", icon: "⚙️", active: pathname.startsWith("/configuracion") },
+    ...(isAdmin ? [{ href: "/admin", label: "Admin", icon: "🛡️", active: pathname.startsWith("/admin") }] : []),
   ];
 
   return (
@@ -51,7 +52,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 pb-28 pt-4 sm:pb-10">{children}</main>
 
       {/* Navegación inferior en móvil */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-2 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden">
+      <nav
+        className={`fixed inset-x-0 bottom-0 z-30 grid border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden ${nav.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}
+      >
         {nav.map((n) => (
           <Link
             key={n.href}

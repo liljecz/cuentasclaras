@@ -1,17 +1,23 @@
 /**
- * Gestión de sesión propia con cookies HttpOnly firmadas con HMAC-SHA256 (Web Crypto).
- * Compatible tanto con Proxy (proxy.ts) como con Server Actions, sin librerías externas.
+ * Gestión de sesión multi-tenant con cookies HttpOnly firmadas con HMAC-SHA256.
  */
 
 export const SESSION_COOKIE = "cc_session";
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 días
 
+export interface SessionPayload {
+  uid: string;
+  u: string;
+  admin: boolean;
+  exp: number;
+}
+
 export function isAppConfigured(): boolean {
   return Boolean(process.env.DATABASE_URL && process.env.APP_PASSWORD);
 }
 
-export function expectedUsername(): string {
-  return (process.env.APP_USER || "admin").trim();
+export function expectedAdminUsername(): string {
+  return (process.env.APP_USER || "admin").trim().toLowerCase();
 }
 
 function getSecretMaterial(): string {
@@ -45,15 +51,20 @@ async function importHmacKey(): Promise<CryptoKey> {
   );
 }
 
-export async function createSessionToken(user: string): Promise<string> {
-  const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
-  const payload = toBase64Url(new TextEncoder().encode(JSON.stringify({ u: user, exp })));
+export async function createSessionToken(uid: string, user: string, isAdmin: boolean): Promise<string> {
+  const payloadObj: SessionPayload = {
+    uid,
+    u: user,
+    admin: isAdmin,
+    exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+  };
+  const payload = toBase64Url(new TextEncoder().encode(JSON.stringify(payloadObj)));
   const key = await importHmacKey();
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
   return `${payload}.${toBase64Url(new Uint8Array(sig))}`;
 }
 
-export async function verifySessionToken(token: string | undefined | null): Promise<{ user: string } | null> {
+export async function verifySessionToken(token: string | undefined | null): Promise<SessionPayload | null> {
   if (!token || !isAppConfigured()) return null;
   const dot = token.indexOf(".");
   if (dot <= 0) return null;
@@ -68,9 +79,9 @@ export async function verifySessionToken(token: string | undefined | null): Prom
       new TextEncoder().encode(payload),
     );
     if (!valid) return null;
-    const parsed = JSON.parse(new TextDecoder().decode(fromBase64Url(payload))) as { u?: string; exp?: number };
-    if (!parsed.u || !parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) return null;
-    return { user: parsed.u };
+    const parsed = JSON.parse(new TextDecoder().decode(fromBase64Url(payload))) as Partial<SessionPayload>;
+    if (!parsed.uid || !parsed.u || !parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) return null;
+    return { uid: parsed.uid, u: parsed.u, admin: Boolean(parsed.admin), exp: parsed.exp };
   } catch {
     return null;
   }

@@ -5,12 +5,12 @@ import { cookies } from "next/headers";
 import { getDb } from "@/lib/db";
 import {
   createSessionToken,
-  expectedUsername,
+  expectedAdminUsername,
   SESSION_COOKIE,
   SESSION_TTL_SECONDS,
   verifySessionToken,
 } from "@/lib/session";
-import type { Account, BackupData, Client, Payment, Settings } from "@/types";
+import type { Account, BackupData, Client, InviteCode, Payment, Settings, TenantUser } from "@/types";
 
 // ---------------------------------------------------------------- Helpers
 function friendlyPgError(err: unknown): string {
@@ -18,6 +18,7 @@ function friendlyPgError(err: unknown): string {
   const msg = e?.message ?? String(err);
   if (e?.code === "23505" || /duplicate key/i.test(msg)) {
     if (/phone/i.test(msg)) return "Ya existe un cliente con ese teléfono.";
+    if (/username/i.test(msg)) return "Ese nombre de usuario ya está en uso.";
     return "Ese registro ya existe.";
   }
   if (/clients_phone_check/i.test(msg)) return "El teléfono no tiene un formato válido.";
@@ -35,10 +36,26 @@ async function runQuery<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function requireAuth(): Promise<void> {
-  const jar = await cookies();
-  const session = await verifySessionToken(jar.get(SESSION_COOKIE)?.value);
-  if (!session) throw new Error("Tu sesión expiró. Vuelve a iniciar sesión.");
+function hashSecret(value: string): string {
+  const salt = randomBytes(16).toString("hex");
+  const hash = scryptSync(value, salt, 32).toString("hex");
+  return `${salt}:${hash}`;
+}
+
+function verifySecret(value: string, stored: string | null): boolean {
+  if (!stored || !stored.includes(":")) return false;
+  const [salt, expectedHex] = stored.split(":");
+  const actual = scryptSync(value, salt, 32);
+  const expected = Buffer.from(expectedHex, "hex");
+  if (actual.length !== expected.length) return false;
+  return timingSafeEqual(actual, expected);
+}
+
+function safeCompare(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
 }
 
 function num<T extends object>(row: T, keys: (keyof T)[]): T {
@@ -54,48 +71,8 @@ const toClient = (r: Client) => num(r, ["initial_debt", "total_debt"]);
 const toAccount = (r: Account) => num(r, ["amount", "balance"]);
 const toPayment = (r: Payment) => num(r, ["amount"]);
 
-function safeCompare(a: string, b: string): boolean {
-  const bufA = Buffer.from(a);
-  const bufB = Buffer.from(b);
-  if (bufA.length !== bufB.length) return false;
-  return timingSafeEqual(bufA, bufB);
-}
-
-function hashPin(pin: string): string {
-  const salt = randomBytes(16).toString("hex");
-  const hash = scryptSync(pin, salt, 32).toString("hex");
-  return `${salt}:${hash}`;
-}
-
-function checkPinHash(pin: string, stored: string | null): boolean {
-  if (!stored || !stored.includes(":")) return false;
-  const [salt, expectedHex] = stored.split(":");
-  const actual = scryptSync(pin, salt, 32);
-  const expected = Buffer.from(expectedHex, "hex");
-  if (actual.length !== expected.length) return false;
-  return timingSafeEqual(actual, expected);
-}
-
-// ---------------------------------------------------------------- Auth
-export async function loginAction(username: string, password: string): Promise<{ ok: boolean; error?: string }> {
-  const expectedPass = process.env.APP_PASSWORD ?? "";
-  const expectedUser = expectedUsername();
-  if (!expectedPass) return { ok: false, error: "Falta configurar APP_PASSWORD en el servidor." };
-
-  const userOk = safeCompare(username.trim().toLowerCase(), expectedUser.toLowerCase());
-  const passOk = safeCompare(password, expectedPass);
-  if (!userOk || !passOk) {
-    return { ok: false, error: "Usuario o contraseña incorrectos." };
-  }
-
-  // Aseguramos conexión e inicialización de esquema al iniciar sesión
-  try {
-    await getDb();
-  } catch (err) {
-    return { ok: false, error: friendlyPgError(err) };
-  }
-
-  const token = await createSessionToken(expectedUser);
+async function setSessionCookie(uid: string, username: string, isAdmin: boolean) {
+  const token = await createSessionToken(uid, username, isAdmin);
   const jar = await cookies();
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
@@ -104,7 +81,151 @@ export async function loginAction(username: string, password: string): Promise<{
     maxAge: SESSION_TTL_SECONDS,
     path: "/",
   });
-  return { ok: true };
+}
+
+/** Verifica cookie y valida en BD que el usuario siga activo. */
+async function requireAuth(): Promise<{ id: string; username: string; isAdmin: boolean }> {
+  const jar = await cookies();
+  const session = await verifySessionToken(jar.get(SESSION_COOKIE)?.value);
+  if (!session) throw new Error("Tu sesión expiró. Vuelve a iniciar sesión.");
+
+  const db = await getDb();
+  const { rows } = await db.query<{ id: string; username: string; is_active: boolean; is_admin: boolean }>(
+    "select id, username, is_active, is_admin from public.users where id = $1",
+    [session.uid],
+  );
+  const user = rows[0];
+  if (!user) throw new Error("Cuenta no encontrada. Vuelve a iniciar sesión.");
+  if (!user.is_active) throw new Error("Tu cuenta está suspendida. Contacta al administrador.");
+  return { id: user.id, username: user.username, isAdmin: user.is_admin };
+}
+
+async function requireAdmin() {
+  const user = await requireAuth();
+  if (!user.isAdmin) throw new Error("Acceso restringido a administradores.");
+  return user;
+}
+
+/** Garantiza que el Super-Admin de las variables de entorno exista en public.users. */
+async function ensureSuperAdmin(): Promise<void> {
+  const adminUser = expectedAdminUsername();
+  const adminPass = process.env.APP_PASSWORD ?? "";
+  if (!adminPass) return;
+
+  const db = await getDb();
+  const { rows } = await db.query<{ id: string }>("select id from public.users where username = $1", [adminUser]);
+  if (rows[0]) return;
+
+  const created = await db.query<{ id: string }>(
+    "insert into public.users (username, password_hash, is_active, is_admin) values ($1, $2, true, true) returning id",
+    [adminUser, hashSecret(adminPass)],
+  );
+  await db.query("insert into public.settings (user_id, business_name) values ($1, $2) on conflict do nothing", [
+    created.rows[0].id,
+    "Mi Negocio",
+  ]);
+}
+
+// ---------------------------------------------------------------- Auth & Registro
+export async function loginAction(username: string, password: string): Promise<{ ok: boolean; error?: string }> {
+  const cleanUser = username.trim().toLowerCase();
+  if (!cleanUser || !password) return { ok: false, error: "Completa usuario y contraseña." };
+
+  try {
+    await ensureSuperAdmin();
+    const db = await getDb();
+    const { rows } = await db.query<{
+      id: string;
+      username: string;
+      password_hash: string;
+      is_active: boolean;
+      is_admin: boolean;
+    }>("select id, username, password_hash, is_active, is_admin from public.users where username = $1", [cleanUser]);
+
+    let user = rows[0];
+    // Si coincide con las credenciales maestras de entorno, siempre permitimos acceso al Super-Admin
+    const masterUser = expectedAdminUsername();
+    const masterPass = process.env.APP_PASSWORD ?? "";
+    if (
+      user &&
+      cleanUser === masterUser &&
+      masterPass &&
+      safeCompare(password, masterPass) &&
+      !verifySecret(password, user.password_hash)
+    ) {
+      await db.query("update public.users set password_hash = $1, is_admin = true, is_active = true where id = $2", [
+        hashSecret(masterPass),
+        user.id,
+      ]);
+      user = { ...user, is_admin: true, is_active: true };
+    } else if (!user || !verifySecret(password, user.password_hash)) {
+      return { ok: false, error: "Usuario o contraseña incorrectos." };
+    }
+
+    if (!user.is_active) {
+      return { ok: false, error: "Esta cuenta está suspendida. Contacta al administrador." };
+    }
+
+    await setSessionCookie(user.id, user.username, user.is_admin);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: friendlyPgError(err) };
+  }
+}
+
+export async function registerWithInviteAction(input: {
+  inviteCode: string;
+  username: string;
+  businessName: string;
+  password: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const code = input.inviteCode.trim().toUpperCase();
+  const username = input.username.trim().toLowerCase();
+  const businessName = input.businessName.trim() || "Mi Negocio";
+
+  if (!code) return { ok: false, error: "Ingresa el código de invitación." };
+  if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
+    return { ok: false, error: "Usuario inválido (3-32 caracteres: letras, números, punto o guion)." };
+  }
+  if (input.password.length < 6) {
+    return { ok: false, error: "La contraseña debe tener al menos 6 caracteres." };
+  }
+
+  try {
+    const db = await getDb();
+    const client = await db.connect();
+    try {
+      await client.query("begin");
+      const inv = await client.query<{ code: string; max_uses: number; uses: number; is_active: boolean }>(
+        "select code, max_uses, uses, is_active from public.invite_codes where code = $1 for update",
+        [code],
+      );
+      const invite = inv.rows[0];
+      if (!invite || !invite.is_active || invite.uses >= invite.max_uses) {
+        await client.query("rollback");
+        return { ok: false, error: "Código de invitación inválido o agotado." };
+      }
+
+      const created = await client.query<{ id: string }>(
+        "insert into public.users (username, password_hash, is_active, is_admin) values ($1, $2, true, false) returning id",
+        [username, hashSecret(input.password)],
+      );
+      const uid = created.rows[0].id;
+      await client.query("insert into public.settings (user_id, business_name) values ($1, $2)", [uid, businessName]);
+      await client.query("update public.invite_codes set uses = uses + 1 where code = $1", [code]);
+      await client.query("commit");
+
+      await setSessionCookie(uid, username, false);
+      return { ok: true };
+    } catch (err) {
+      await client.query("rollback").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    return { ok: false, error: friendlyPgError(err) };
+  }
 }
 
 export async function signOut(): Promise<void> {
@@ -113,93 +234,116 @@ export async function signOut(): Promise<void> {
 }
 
 // ---------------------------------------------------------------- Settings & PIN
-const SETTINGS_COLS = "id, business_name, exchange_rate_bcv, rate_updated_at, currency_base, updated_at";
+const SETTINGS_COLS = "user_id, business_name, exchange_rate_bcv, rate_updated_at, currency_base, updated_at";
 
 export async function fetchSettings(): Promise<Settings> {
-  await requireAuth();
+  const user = await requireAuth();
   return runQuery(async () => {
     const db = await getDb();
-    const { rows } = await db.query<Settings>(`select ${SETTINGS_COLS} from public.settings where id = 1`);
-    return toSettings(rows[0]);
+    await db.query("insert into public.settings (user_id) values ($1) on conflict do nothing", [user.id]);
+    const { rows } = await db.query<Settings>(`select ${SETTINGS_COLS} from public.settings where user_id = $1`, [
+      user.id,
+    ]);
+    return { ...toSettings(rows[0]), is_admin: user.isAdmin, username: user.username };
   });
 }
 
 export async function updateSettings(patch: Partial<Pick<Settings, "business_name" | "exchange_rate_bcv">>) {
-  await requireAuth();
+  const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
     if ("business_name" in patch && patch.business_name !== undefined) {
-      await db.query("update public.settings set business_name = $1, updated_at = now() where id = 1", [
+      await db.query("update public.settings set business_name = $1, updated_at = now() where user_id = $2", [
         patch.business_name,
+        user.id,
       ]);
     }
     if ("exchange_rate_bcv" in patch) {
       await db.query(
-        "update public.settings set exchange_rate_bcv = $1, rate_updated_at = now(), updated_at = now() where id = 1",
-        [patch.exchange_rate_bcv ?? null],
+        "update public.settings set exchange_rate_bcv = $1, rate_updated_at = now(), updated_at = now() where user_id = $2",
+        [patch.exchange_rate_bcv ?? null, user.id],
       );
     }
   });
 }
 
 export async function hasPin(): Promise<boolean> {
-  await requireAuth();
+  const user = await requireAuth();
   return runQuery(async () => {
     const db = await getDb();
-    const { rows } = await db.query<{ has: boolean }>("select (pin_hash is not null) as has from public.settings where id = 1");
+    const { rows } = await db.query<{ has: boolean }>(
+      "select (pin_hash is not null) as has from public.settings where user_id = $1",
+      [user.id],
+    );
     return Boolean(rows[0]?.has);
   });
 }
 
 export async function verifyPin(pin: string): Promise<boolean> {
-  await requireAuth();
+  const user = await requireAuth();
   return runQuery(async () => {
     const db = await getDb();
-    const { rows } = await db.query<{ pin_hash: string | null }>("select pin_hash from public.settings where id = 1");
-    return checkPinHash(pin, rows[0]?.pin_hash ?? null);
+    const { rows } = await db.query<{ pin_hash: string | null }>(
+      "select pin_hash from public.settings where user_id = $1",
+      [user.id],
+    );
+    return verifySecret(pin, rows[0]?.pin_hash ?? null);
   });
 }
 
 export async function setPin(oldPin: string | null, newPin: string): Promise<void> {
-  await requireAuth();
+  const user = await requireAuth();
   if (!/^[0-9]{4,6}$/.test(newPin)) {
     throw new Error("El PIN debe tener entre 4 y 6 dígitos.");
   }
   await runQuery(async () => {
     const db = await getDb();
-    const { rows } = await db.query<{ pin_hash: string | null }>("select pin_hash from public.settings where id = 1");
+    const { rows } = await db.query<{ pin_hash: string | null }>(
+      "select pin_hash from public.settings where user_id = $1",
+      [user.id],
+    );
     const currentHash = rows[0]?.pin_hash ?? null;
-    if (currentHash && (!oldPin || !checkPinHash(oldPin, currentHash))) {
+    if (currentHash && (!oldPin || !verifySecret(oldPin, currentHash))) {
       throw new Error("PIN actual incorrecto.");
     }
-    await db.query("update public.settings set pin_hash = $1, updated_at = now() where id = 1", [hashPin(newPin)]);
+    await db.query("update public.settings set pin_hash = $1, updated_at = now() where user_id = $2", [
+      hashSecret(newPin),
+      user.id,
+    ]);
   });
 }
 
 // ---------------------------------------------------------------- Clients
 export async function fetchClients(): Promise<Client[]> {
-  await requireAuth();
+  const user = await requireAuth();
   return runQuery(async () => {
     const db = await getDb();
-    const { rows } = await db.query<Client>("select * from public.clients order by lower(name), created_at");
+    const { rows } = await db.query<Client>(
+      "select * from public.clients where user_id = $1 order by lower(name), created_at",
+      [user.id],
+    );
     return rows.map(toClient);
   });
 }
 
 export async function fetchClient(id: string): Promise<Client | null> {
-  await requireAuth();
+  const user = await requireAuth();
   return runQuery(async () => {
     const db = await getDb();
-    const { rows } = await db.query<Client>("select * from public.clients where id = $1", [id]);
+    const { rows } = await db.query<Client>("select * from public.clients where id = $1 and user_id = $2", [
+      id,
+      user.id,
+    ]);
     return rows[0] ? toClient(rows[0]) : null;
   });
 }
 
 export async function createClient(name: string, phone: string, initialDebt: number): Promise<Client> {
-  await requireAuth();
+  const user = await requireAuth();
   return runQuery(async () => {
     const db = await getDb();
-    const { rows } = await db.query<Client>("select * from public.create_client($1, $2, $3)", [
+    const { rows } = await db.query<Client>("select * from public.create_client($1, $2, $3, $4)", [
+      user.id,
       name,
       phone,
       initialDebt,
@@ -209,33 +353,40 @@ export async function createClient(name: string, phone: string, initialDebt: num
 }
 
 export async function updateClient(id: string, patch: Pick<Client, "name" | "phone">): Promise<void> {
-  await requireAuth();
+  const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
-    await db.query("update public.clients set name = $1, phone = $2 where id = $3", [
+    await db.query("update public.clients set name = $1, phone = $2 where id = $3 and user_id = $4", [
       patch.name.trim(),
       patch.phone,
       id,
+      user.id,
     ]);
   });
 }
 
 export async function deleteClient(id: string): Promise<void> {
-  await requireAuth();
+  const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
-    await db.query("delete from public.clients where id = $1", [id]);
+    await db.query("delete from public.clients where id = $1 and user_id = $2", [id, user.id]);
   });
 }
 
 // ---------------------------------------------------------------- Movements
 export async function fetchMovements(clientId: string): Promise<{ accounts: Account[]; payments: Payment[] }> {
-  await requireAuth();
+  const user = await requireAuth();
   return runQuery(async () => {
     const db = await getDb();
     const [acc, pay] = await Promise.all([
-      db.query<Account>("select * from public.accounts where client_id = $1 order by created_at, id", [clientId]),
-      db.query<Payment>("select * from public.payments where client_id = $1 order by created_at, id", [clientId]),
+      db.query<Account>("select * from public.accounts where client_id = $1 and user_id = $2 order by created_at, id", [
+        clientId,
+        user.id,
+      ]),
+      db.query<Payment>("select * from public.payments where client_id = $1 and user_id = $2 order by created_at, id", [
+        clientId,
+        user.id,
+      ]),
     ]);
     return {
       accounts: acc.rows.map(toAccount),
@@ -245,22 +396,21 @@ export async function fetchMovements(clientId: string): Promise<{ accounts: Acco
 }
 
 export async function addAccount(clientId: string, description: string, amount: number): Promise<void> {
-  await requireAuth();
+  const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
-    await db.query("insert into public.accounts (client_id, description, amount) values ($1, $2, $3)", [
-      clientId,
-      description.trim(),
-      amount,
-    ]);
+    await db.query(
+      "insert into public.accounts (user_id, client_id, description, amount) values ($1, $2, $3, $4)",
+      [user.id, clientId, description.trim(), amount],
+    );
   });
 }
 
 export async function deleteAccount(id: string): Promise<void> {
-  await requireAuth();
+  const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
-    await db.query("delete from public.accounts where id = $1", [id]);
+    await db.query("delete from public.accounts where id = $1 and user_id = $2", [id, user.id]);
   });
 }
 
@@ -270,52 +420,50 @@ export async function addPayment(
   note: string | null,
   accountId: string | null,
 ): Promise<void> {
-  await requireAuth();
+  const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
-    await db.query("insert into public.payments (client_id, amount, note, account_id) values ($1, $2, $3, $4)", [
-      clientId,
-      amount,
-      note?.trim() || null,
-      accountId,
-    ]);
+    await db.query(
+      "insert into public.payments (user_id, client_id, amount, note, account_id) values ($1, $2, $3, $4, $5)",
+      [user.id, clientId, amount, note?.trim() || null, accountId],
+    );
   });
 }
 
 export async function deletePayment(id: string): Promise<void> {
-  await requireAuth();
+  const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
-    await db.query("delete from public.payments where id = $1", [id]);
+    await db.query("delete from public.payments where id = $1 and user_id = $2", [id, user.id]);
   });
 }
 
 export async function closeAccount(accountId: string, note?: string): Promise<void> {
-  await requireAuth();
+  const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
-    await db.query("select public.close_account($1, $2)", [accountId, note ?? null]);
+    await db.query("select public.close_account($1, $2, $3)", [user.id, accountId, note ?? null]);
   });
 }
 
 export async function closeAll(clientId: string, note?: string): Promise<void> {
-  await requireAuth();
+  const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
-    await db.query("select public.close_all($1, $2)", [clientId, note ?? null]);
+    await db.query("select public.close_all($1, $2, $3)", [user.id, clientId, note ?? null]);
   });
 }
 
-// ---------------------------------------------------------------- Backup & Restore
+// ---------------------------------------------------------------- Backup & Restore (aislado por tenant)
 export async function exportFullBackupAction(): Promise<BackupData> {
-  await requireAuth();
+  const user = await requireAuth();
   return runQuery(async () => {
     const db = await getDb();
     const [settingsRes, clientsRes, accountsRes, paymentsRes] = await Promise.all([
-      db.query<Settings>(`select ${SETTINGS_COLS} from public.settings where id = 1`),
-      db.query<Client>("select * from public.clients order by created_at, id"),
-      db.query<Account>("select * from public.accounts order by created_at, id"),
-      db.query<Payment>("select * from public.payments order by created_at, id"),
+      db.query<Settings>(`select ${SETTINGS_COLS} from public.settings where user_id = $1`, [user.id]),
+      db.query<Client>("select * from public.clients where user_id = $1 order by created_at, id", [user.id]),
+      db.query<Account>("select * from public.accounts where user_id = $1 order by created_at, id", [user.id]),
+      db.query<Payment>("select * from public.payments where user_id = $1 order by created_at, id", [user.id]),
     ]);
     const settings = toSettings(settingsRes.rows[0]);
     return {
@@ -338,13 +486,108 @@ export async function exportFullBackupAction(): Promise<BackupData> {
 export async function restoreFullBackupAction(
   payload: unknown,
 ): Promise<{ clients: number; accounts: number; payments: number }> {
-  await requireAuth();
+  const user = await requireAuth();
   return runQuery(async () => {
     const db = await getDb();
     const { rows } = await db.query<{ res: { clients: number; accounts: number; payments: number } }>(
-      "select public.restore_backup($1::jsonb) as res",
-      [JSON.stringify(payload)],
+      "select public.restore_backup($1, $2::jsonb) as res",
+      [user.id, JSON.stringify(payload)],
     );
     return rows[0].res;
+  });
+}
+
+// ---------------------------------------------------------------- Super-Admin (/admin)
+export async function adminListAction(): Promise<{ users: TenantUser[]; invites: InviteCode[] }> {
+  await requireAdmin();
+  return runQuery(async () => {
+    const db = await getDb();
+    const [usersRes, invitesRes] = await Promise.all([
+      db.query<TenantUser>(
+        `select u.id, u.username, coalesce(s.business_name, 'Mi Negocio') as business_name,
+                u.is_active, u.is_admin, u.created_at,
+                (select count(*)::int from public.clients c where c.user_id = u.id) as clients_count
+           from public.users u
+           left join public.settings s on s.user_id = u.id
+          order by u.is_admin desc, u.created_at desc`,
+      ),
+      db.query<InviteCode>("select * from public.invite_codes order by created_at desc"),
+    ]);
+    return { users: usersRes.rows, invites: invitesRes.rows };
+  });
+}
+
+export async function adminCreateUserAction(input: {
+  username: string;
+  password: string;
+  businessName: string;
+}): Promise<void> {
+  await requireAdmin();
+  const username = input.username.trim().toLowerCase();
+  if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
+    throw new Error("Usuario inválido (3-32 caracteres: letras, números, punto o guion).");
+  }
+  if (input.password.length < 6) {
+    throw new Error("La contraseña debe tener al menos 6 caracteres.");
+  }
+  await runQuery(async () => {
+    const db = await getDb();
+    const res = await db.query<{ id: string }>(
+      "insert into public.users (username, password_hash, is_active, is_admin) values ($1, $2, true, false) returning id",
+      [username, hashSecret(input.password)],
+    );
+    await db.query("insert into public.settings (user_id, business_name) values ($1, $2)", [
+      res.rows[0].id,
+      input.businessName.trim() || "Mi Negocio",
+    ]);
+  });
+}
+
+export async function adminToggleUserAction(userId: string, isActive: boolean): Promise<void> {
+  const admin = await requireAdmin();
+  if (admin.id === userId) throw new Error("No puedes suspender tu propia cuenta de administrador.");
+  await runQuery(async () => {
+    const db = await getDb();
+    await db.query("update public.users set is_active = $1 where id = $2", [isActive, userId]);
+  });
+}
+
+export async function adminResetPasswordAction(userId: string, newPassword: string): Promise<void> {
+  await requireAdmin();
+  if (newPassword.length < 6) throw new Error("La contraseña debe tener al menos 6 caracteres.");
+  await runQuery(async () => {
+    const db = await getDb();
+    await db.query("update public.users set password_hash = $1 where id = $2", [hashSecret(newPassword), userId]);
+  });
+}
+
+export async function adminDeleteUserAction(userId: string): Promise<void> {
+  const admin = await requireAdmin();
+  if (admin.id === userId) throw new Error("No puedes eliminar tu propia cuenta.");
+  await runQuery(async () => {
+    const db = await getDb();
+    await db.query("delete from public.users where id = $1", [userId]);
+  });
+}
+
+export async function adminCreateInviteAction(note: string, maxUses: number): Promise<string> {
+  await requireAdmin();
+  const code = randomBytes(4).toString("hex").toUpperCase();
+  await runQuery(async () => {
+    const db = await getDb();
+    await db.query("insert into public.invite_codes (code, note, max_uses) values ($1, $2, $3)", [
+      code,
+      note.trim() || null,
+      Math.max(1, maxUses),
+    ]);
+  });
+  return code;
+}
+
+export async function adminDeleteInviteAction(code: string): Promise<void> {
+  await requireAdmin();
+  await runQuery(async () => {
+    const db = await getDb();
+    await db.query("delete from public.invite_codes where code = $1", [code]);
   });
 }
