@@ -1,7 +1,7 @@
 "use client";
 
-import { createContext, useContext, type ReactNode } from "react";
-import { fetchSettings } from "@/lib/data";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { fetchSettings, syncBcvRateAction } from "@/lib/data";
 import { useLoader } from "@/lib/use-loader";
 import type { Settings } from "@/types";
 
@@ -23,8 +23,27 @@ const SettingsContext = createContext<Ctx>({
   reload: () => {},
 });
 
+const AUTO_SYNC_MAX_AGE_MS = 12 * 60 * 60 * 1000; // 12 horas
+
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const { data, reload } = useLoader(fetchSettings, "settings");
+  const autoSyncedRef = useRef(false);
+
+  // Si no hay tasa o tiene más de 12 horas sin actualizarse, sincroniza BCV en segundo plano
+  useEffect(() => {
+    if (!data || autoSyncedRef.current) return;
+    const updatedMs = data.rate_updated_at ? new Date(data.rate_updated_at).getTime() : 0;
+    const needsSync = !data.exchange_rate_bcv || Date.now() - updatedMs > AUTO_SYNC_MAX_AGE_MS;
+    if (!needsSync) return;
+
+    autoSyncedRef.current = true;
+    syncBcvRateAction()
+      .then(() => reload())
+      .catch(() => {
+        // Silencioso: si falla la API externa, el usuario puede usar la tasa previa o manual
+      });
+  }, [data, reload]);
+
   return (
     <SettingsContext.Provider
       value={{
