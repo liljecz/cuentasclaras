@@ -9,8 +9,12 @@ import { Field, Input } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import {
+  buildAiContextFile,
   buildBackupSummaryText,
+  buildExcelFile,
   buildJsonFile,
+  buildMarkdownProjectFile,
+  buildPdfFile,
   buildSummaryCsvFile,
   buildZipCsvFile,
   canNativeShareFile,
@@ -215,7 +219,15 @@ function BackupSection() {
   const toast = useToast();
   const [loading, setLoading] = useState(false);
   const [backup, setBackup] = useState<BackupData | null>(null);
-  const [files, setFiles] = useState<{ json: File; csv: File; zip: File } | null>(null);
+  const [files, setFiles] = useState<{
+    json: File;
+    csv: File;
+    zip: File;
+    xlsx: File;
+    pdf: File;
+    mdProject: File;
+    mdAi: File;
+  } | null>(null);
 
   const generate = async () => {
     setLoading(true);
@@ -223,10 +235,16 @@ function BackupSection() {
       const data = await exportBackupData();
       const json = buildJsonFile(data);
       const csv = buildSummaryCsvFile(data);
-      const zip = await buildZipCsvFile(data);
+      const [zip, xlsx, pdf] = await Promise.all([
+        buildZipCsvFile(data),
+        buildExcelFile(data),
+        buildPdfFile(data),
+      ]);
+      const mdProject = buildMarkdownProjectFile(data);
+      const mdAi = buildAiContextFile(data);
       setBackup(data);
-      setFiles({ json, csv, zip });
-      toast.success("Respaldo generado y listo para compartir o descargar");
+      setFiles({ json, csv, zip, xlsx, pdf, mdProject, mdAi });
+      toast.success("Respaldo generado en todos los formatos");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "No se pudo generar el respaldo");
     } finally {
@@ -287,15 +305,27 @@ function BackupSection() {
 
           <div>
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Descarga directa</p>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               <Button variant="secondary" size="sm" onClick={() => downloadFile(files.json)}>
-                ⬇️ Descargar .JSON
+                ⬇️ .JSON (Restaurar)
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => downloadFile(files.xlsx)}>
+                ⬇️ Excel (.XLSX)
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => downloadFile(files.pdf)}>
+                ⬇️ Reporte .PDF
               </Button>
               <Button variant="secondary" size="sm" onClick={() => downloadFile(files.csv)}>
                 ⬇️ Resumen .CSV
               </Button>
               <Button variant="secondary" size="sm" onClick={() => downloadFile(files.zip)}>
-                ⬇️ Todo en .ZIP (3 CSV)
+                ⬇️ Tablas .ZIP (CSV)
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => downloadFile(files.mdProject)}>
+                ⬇️ Markdown (.MD)
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => downloadFile(files.mdAi)} className="col-span-2 sm:col-span-3">
+                🤖 Contexto para IA (.MD)
               </Button>
             </div>
           </div>

@@ -61,14 +61,30 @@ export function isValidE164(phone: string): boolean {
   return E164.test(phone);
 }
 
-/** Número sin "+" para wa.me */
-export function phoneForWhatsApp(phone: string): string {
-  return phone.replace(/\D/g, "");
+/** Número sin "+" para wa.me / t.me */
+export function phoneForWhatsApp(phone: string | null | undefined): string {
+  return (phone ?? "").replace(/\D/g, "");
 }
 
 /** Presentación legible: +58 414-123.45.67 */
-export function formatPhone(phone: string): string {
+export function formatPhone(phone: string | null | undefined): string {
+  if (!phone) return "Sin teléfono";
   const m = phone.match(/^\+58(\d{3})(\d{3})(\d{2})(\d{2})$/);
   if (m) return `+58 ${m[1]}-${m[2]}.${m[3]}.${m[4]}`;
   return phone;
+}
+
+/**
+ * Normaliza Cédula / RIF:
+ * - "12.345.678" -> "V-12345678"
+ * - "v 12345678" -> "V-12345678"
+ * - "E-84123456" -> "E-84123456"
+ */
+export function normalizeCedula(raw: string): string | null {
+  const clean = raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!clean) return null;
+  const match = clean.match(/^([VEJG])?(\d{5,11})$/);
+  if (!match) return null;
+  const letter = match[1] ?? "V";
+  return `${letter}-${match[2]}`;
 }

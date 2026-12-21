@@ -59,15 +59,25 @@ alter table public.settings add column if not exists coffee_enabled boolean not 
 alter table public.settings add column if not exists coffee_price_per_kg numeric(12,2);
 
 create table if not exists public.clients (
-  id           uuid primary key default gen_random_uuid(),
-  user_id      uuid not null references public.users(id) on delete cascade,
-  name         text not null check (length(trim(name)) > 0),
-  phone        text not null check (phone ~ '^\+[1-9][0-9]{7,14}$'),
-  initial_debt numeric(12,2) not null default 0 check (initial_debt >= 0),
-  total_debt   numeric(12,2) not null default 0,
-  created_at   timestamptz not null default now(),
-  unique (user_id, phone)
+  id                uuid primary key default gen_random_uuid(),
+  user_id           uuid not null references public.users(id) on delete cascade,
+  name              text not null check (length(trim(name)) > 0),
+  phone             text check (phone is null or phone ~ '^\+[1-9][0-9]{7,14}$'),
+  cedula            text,
+  telegram_username text,
+  initial_debt      numeric(12,2) not null default 0 check (initial_debt >= 0),
+  total_debt        numeric(12,2) not null default 0,
+  created_at        timestamptz not null default now(),
+  check (phone is not null or cedula is not null)
 );
+
+alter table public.clients add column if not exists cedula text;
+alter table public.clients add column if not exists telegram_username text;
+alter table public.clients alter column phone drop not null;
+alter table public.clients drop constraint if exists clients_user_id_phone_key;
+
+create unique index if not exists clients_user_phone_uidx on public.clients (user_id, phone) where phone is not null;
+create unique index if not exists clients_user_cedula_uidx on public.clients (user_id, cedula) where cedula is not null;
 
 create table if not exists public.accounts (
   id          uuid primary key default gen_random_uuid(),
@@ -207,15 +217,29 @@ create trigger payments_recalc
 -- ---------------------------------------------------------------------
 -- FUNCIONES TRANSACCIONALES (aisladas por p_user_id)
 -- ---------------------------------------------------------------------
-create or replace function public.create_client(p_user_id uuid, p_name text, p_phone text, p_initial_debt numeric default 0)
+create or replace function public.create_client(
+  p_user_id uuid,
+  p_name text,
+  p_phone text default null,
+  p_initial_debt numeric default 0,
+  p_cedula text default null,
+  p_telegram text default null
+)
 returns public.clients
 language plpgsql
 as $$
 declare
   v_client public.clients;
 begin
-  insert into public.clients (user_id, name, phone, initial_debt)
-  values (p_user_id, trim(p_name), p_phone, coalesce(p_initial_debt, 0))
+  insert into public.clients (user_id, name, phone, cedula, telegram_username, initial_debt)
+  values (
+    p_user_id,
+    trim(p_name),
+    nullif(trim(coalesce(p_phone, '')), ''),
+    nullif(upper(trim(coalesce(p_cedula, ''))), ''),
+    nullif(regexp_replace(trim(coalesce(p_telegram, '')), '^@', ''), ''),
+    coalesce(p_initial_debt, 0)
+  )
   returning * into v_client;
 
   if coalesce(p_initial_debt, 0) > 0 then
@@ -274,8 +298,8 @@ begin
   delete from public.clients  where user_id = p_user_id;
   delete from public.coffee_sales where user_id = p_user_id;
 
-  insert into public.clients (id, user_id, name, phone, initial_debt, total_debt, created_at)
-  select id, p_user_id, name, phone, coalesce(initial_debt, 0), 0, coalesce(created_at, now())
+  insert into public.clients (id, user_id, name, phone, cedula, telegram_username, initial_debt, total_debt, created_at)
+  select id, p_user_id, name, phone, cedula, telegram_username, coalesce(initial_debt, 0), 0, coalesce(created_at, now())
     from jsonb_populate_recordset(null::public.clients, coalesce(p_data->'clients', '[]'::jsonb));
 
   insert into public.accounts (id, user_id, client_id, description, amount, paid_at, created_at)

@@ -132,9 +132,34 @@ export function buildMessage(mode: TemplateMode, ctx: MessageContext): string {
   return lines.join("\n");
 }
 
-/** Enlace Click to Message de WhatsApp. */
-export function whatsappUrl(phone: string, text: string): string {
-  return `https://wa.me/${phoneForWhatsApp(phone)}?text=${encodeURIComponent(text)}`;
+/** Enlace Click to Message de WhatsApp (Web o App nativa Windows/Móvil). */
+export function whatsappUrl(phone: string | null | undefined, text: string, target: "web" | "native" = "web"): string {
+  const digits = phoneForWhatsApp(phone);
+  const encoded = encodeURIComponent(text);
+  if (target === "native") {
+    return digits ? `whatsapp://send?phone=${digits}&text=${encoded}` : `whatsapp://send?text=${encoded}`;
+  }
+  return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+}
+
+/** Enlace Click to Message de Telegram (Web o App nativa Windows/Móvil). */
+export function telegramUrl(
+  client: Pick<Client, "phone" | "telegram_username">,
+  text: string,
+  target: "web" | "native" = "web",
+): string {
+  const encoded = encodeURIComponent(text);
+  const tgUser = client.telegram_username?.trim().replace(/^@/, "");
+  const digits = phoneForWhatsApp(client.phone);
+
+  if (target === "native") {
+    if (tgUser) return `tg://resolve?domain=${encodeURIComponent(tgUser)}&text=${encoded}`;
+    if (digits) return `tg://resolve?phone=${digits}&text=${encoded}`;
+    return `tg://msg?text=${encoded}`;
+  }
+  if (tgUser) return `https://t.me/${encodeURIComponent(tgUser)}?text=${encoded}`;
+  if (digits) return `https://t.me/+${digits}?text=${encoded}`;
+  return `https://t.me/share/url?url=${encodeURIComponent("https://cuentasclaras.app")}&text=${encoded}`;
 }
 
 // ------------------------------------------------------------------ Saludo cordial

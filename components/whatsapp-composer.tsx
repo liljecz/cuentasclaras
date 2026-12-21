@@ -12,6 +12,7 @@ import {
   TEMPLATE_OPTIONS,
   buildMessage,
   generateCordial,
+  telegramUrl,
   whatsappUrl,
   type TemplateMode,
 } from "@/lib/whatsapp-templates";
@@ -26,10 +27,12 @@ interface Props {
   initialMode?: TemplateMode;
 }
 
-/** Componente reutilizable de envío "Click to Message" por WhatsApp. */
+/** Componente reutilizable de envío "Click to Message" por WhatsApp o Telegram. */
 export function WhatsAppComposer({ open, onClose, client, accounts, payments, initialMode = "current" }: Props) {
   const { rate, businessName, whatsappIncludeBs, reload } = useSettings();
   const toast = useToast();
+  const [channel, setChannel] = useState<"whatsapp" | "telegram">(client.phone ? "whatsapp" : "telegram");
+  const [openMode, setOpenMode] = useState<"web" | "native">("web");
   const [mode, setMode] = useState<TemplateMode>(initialMode);
   const [text, setText] = useState(() => generateCordial(initialMode, client.name, businessName));
   const [includeBs, setIncludeBs] = useState(whatsappIncludeBs);
@@ -64,21 +67,29 @@ export function WhatsAppComposer({ open, onClose, client, accounts, payments, in
     }
   };
 
+  const sendHref =
+    channel === "whatsapp" ? whatsappUrl(client.phone, message, openMode) : telegramUrl(client, message, openMode);
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="Enviar por WhatsApp"
+      title="Enviar estado de cuenta"
       wide
       footer={
         <div className="grid grid-cols-[1fr_auto] gap-3">
           <a
-            href={whatsappUrl(client.phone, message)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={buttonClass("whatsapp", "lg", "w-full")}
+            href={sendHref}
+            target={openMode === "web" ? "_blank" : undefined}
+            rel={openMode === "web" ? "noopener noreferrer" : undefined}
+            className={
+              channel === "whatsapp"
+                ? buttonClass("whatsapp", "lg", "w-full")
+                : "inline-flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#229ED9] px-5 text-lg font-semibold text-white shadow-sm hover:bg-[#1c89be]"
+            }
           >
-            <WhatsAppIcon /> Abrir chat
+            {channel === "whatsapp" ? <WhatsAppIcon /> : <span>✈️</span>}
+            {channel === "whatsapp" ? "Enviar por WhatsApp" : "Enviar por Telegram"}
           </a>
           <Button variant="secondary" size="lg" onClick={copy} aria-label="Copiar texto">
             📋 <span className="hidden sm:inline">Copiar</span>
@@ -88,8 +99,46 @@ export function WhatsAppComposer({ open, onClose, client, accounts, payments, in
     >
       <div className="space-y-4">
         <p className="text-sm text-slate-500">
-          Para: <strong className="text-slate-800">{client.name}</strong> · {formatPhone(client.phone)}
+          Para: <strong className="text-slate-800">{client.name}</strong>
+          {client.cedula ? ` · ${client.cedula}` : ""} · {formatPhone(client.phone)}
+          {client.telegram_username ? ` · @${client.telegram_username}` : ""}
         </p>
+
+        {/* Selector de canal y modo (Web vs App nativa) */}
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => setChannel("whatsapp")}
+              className={`h-9 rounded-lg text-sm font-bold ${channel === "whatsapp" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600"}`}
+            >
+              💬 WhatsApp
+            </button>
+            <button
+              type="button"
+              onClick={() => setChannel("telegram")}
+              className={`h-9 rounded-lg text-sm font-bold ${channel === "telegram" ? "bg-white text-[#229ED9] shadow-sm" : "text-slate-600"}`}
+            >
+              ✈️ Telegram
+            </button>
+          </div>
+          <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => setOpenMode("web")}
+              className={`h-9 rounded-lg text-xs font-bold ${openMode === "web" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"}`}
+            >
+              🌐 Web / Navegador
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpenMode("native")}
+              className={`h-9 rounded-lg text-xs font-bold ${openMode === "native" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"}`}
+            >
+              💻 App nativa
+            </button>
+          </div>
+        </div>
 
         {/* Selector de plantilla */}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Plantilla">

@@ -34,7 +34,9 @@ export interface InviteCode {
 export interface Client {
   id: string;
   name: string;
-  phone: string;
+  phone: string | null;
+  cedula: string | null;
+  telegram_username: string | null;
   initial_debt: number;
   total_debt: number;
   created_at: string;

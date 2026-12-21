@@ -17,7 +17,8 @@ function friendlyPgError(err: unknown): string {
   const e = err as { message?: string; code?: string } | null;
   const msg = e?.message ?? String(err);
   if (e?.code === "23505" || /duplicate key/i.test(msg)) {
-    if (/phone/i.test(msg)) return "Ya existe un cliente con ese teléfono.";
+    if (/phone/i.test(msg)) return "Ya existe un cliente registrado con ese teléfono (evita deuda duplicada).";
+    if (/cedula/i.test(msg)) return "Ya existe un cliente registrado con esa cédula / CI (evita deuda duplicada).";
     if (/username/i.test(msg)) return "Ese nombre de usuario ya está en uso.";
     return "Ese registro ya existe.";
   }
@@ -394,30 +395,46 @@ export async function fetchClient(id: string): Promise<Client | null> {
   });
 }
 
-export async function createClient(name: string, phone: string, initialDebt: number): Promise<Client> {
+export async function createClient(
+  name: string,
+  phone: string | null,
+  initialDebt: number,
+  cedula?: string | null,
+  telegramUsername?: string | null,
+): Promise<Client> {
   const user = await requireAuth();
   return runQuery(async () => {
     const db = await getDb();
-    const { rows } = await db.query<Client>("select * from public.create_client($1, $2, $3, $4)", [
+    const { rows } = await db.query<Client>("select * from public.create_client($1, $2, $3, $4, $5, $6)", [
       user.id,
       name,
       phone,
       initialDebt,
+      cedula ?? null,
+      telegramUsername ?? null,
     ]);
     return toClient(rows[0]);
   });
 }
 
-export async function updateClient(id: string, patch: Pick<Client, "name" | "phone">): Promise<void> {
+export async function updateClient(
+  id: string,
+  patch: Pick<Client, "name" | "phone" | "cedula" | "telegram_username">,
+): Promise<void> {
   const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
-    await db.query("update public.clients set name = $1, phone = $2 where id = $3 and user_id = $4", [
-      patch.name.trim(),
-      patch.phone,
-      id,
-      user.id,
-    ]);
+    await db.query(
+      "update public.clients set name = $1, phone = $2, cedula = $3, telegram_username = $4 where id = $5 and user_id = $6",
+      [
+        patch.name.trim(),
+        patch.phone || null,
+        patch.cedula?.trim().toUpperCase() || null,
+        patch.telegram_username?.trim().replace(/^@/, "") || null,
+        id,
+        user.id,
+      ],
+    );
   });
 }
 

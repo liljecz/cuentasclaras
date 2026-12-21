@@ -45,7 +45,9 @@ export function buildSummaryCsvFile(backup: BackupData): File {
 
   const headers = [
     "Cliente",
+    "Cedula_CI",
     "Telefono",
+    "Telegram",
     "Saldo_Pendiente_USD",
     "Total_Notas_USD",
     "Total_Abonos_USD",
@@ -60,7 +62,9 @@ export function buildSummaryCsvFile(backup: BackupData): File {
     const pendingCount = accs.filter((a) => !a.is_paid).length;
     return [
       c.name,
-      c.phone,
+      c.cedula ?? "",
+      c.phone ?? "",
+      c.telegram_username ? `@${c.telegram_username}` : "",
       c.total_debt.toFixed(2),
       sumAcc.toFixed(2),
       sumPay.toFixed(2),
@@ -83,8 +87,17 @@ export async function buildZipCsvFile(backup: BackupData): Promise<File> {
   zip.file(
     "clientes.csv",
     toCsv(
-      ["ID", "Nombre", "Telefono", "Deuda_Inicial_USD", "Saldo_Pendiente_USD", "Fecha_Creacion"],
-      backup.clients.map((c) => [c.id, c.name, c.phone, c.initial_debt.toFixed(2), c.total_debt.toFixed(2), c.created_at]),
+      ["ID", "Nombre", "Cedula_CI", "Telefono", "Telegram", "Deuda_Inicial_USD", "Saldo_Pendiente_USD", "Fecha_Creacion"],
+      backup.clients.map((c) => [
+        c.id,
+        c.name,
+        c.cedula ?? "",
+        c.phone ?? "",
+        c.telegram_username ?? "",
+        c.initial_debt.toFixed(2),
+        c.total_debt.toFixed(2),
+        c.created_at,
+      ]),
     ),
   );
 
@@ -123,6 +136,182 @@ export async function buildZipCsvFile(backup: BackupData): Promise<File> {
   const blob = await zip.generateAsync({ type: "blob" });
   return new File([blob], `cuentasclaras-csv-${dateStamp(backup.exported_at)}.zip`, {
     type: "application/zip",
+  });
+}
+
+/** Genera un libro Excel (.xlsx) con hojas separadas: Clientes, Cuentas, Abonos y Ventas_Cafe. */
+export async function buildExcelFile(backup: BackupData): Promise<File> {
+  const XLSX = await import("xlsx");
+  const clientName = new Map(backup.clients.map((c) => [c.id, c.name]));
+  const wb = XLSX.utils.book_new();
+
+  const clientsSheet = XLSX.utils.json_to_sheet(
+    backup.clients.map((c) => ({
+      Nombre: c.name,
+      Cedula_CI: c.cedula ?? "",
+      Telefono: c.phone ?? "",
+      Telegram: c.telegram_username ? `@${c.telegram_username}` : "",
+      Deuda_Inicial_USD: Number(c.initial_debt.toFixed(2)),
+      Saldo_Pendiente_USD: Number(c.total_debt.toFixed(2)),
+      Creado: formatDate(c.created_at),
+    })),
+  );
+  XLSX.utils.book_append_sheet(wb, clientsSheet, "Clientes");
+
+  const accountsSheet = XLSX.utils.json_to_sheet(
+    backup.accounts.map((a) => ({
+      Cliente: clientName.get(a.client_id) ?? a.client_id,
+      Detalle: a.description,
+      Monto_USD: Number(a.amount.toFixed(2)),
+      Resta_USD: Number(a.balance.toFixed(2)),
+      Pagada: a.is_paid ? "SI" : "NO",
+      Fecha_Creacion: formatDate(a.created_at),
+      Fecha_Pago: a.paid_at ? formatDate(a.paid_at) : "",
+    })),
+  );
+  XLSX.utils.book_append_sheet(wb, accountsSheet, "Cuentas");
+
+  const paymentsSheet = XLSX.utils.json_to_sheet(
+    backup.payments.map((p) => ({
+      Cliente: clientName.get(p.client_id) ?? p.client_id,
+      Monto_USD: Number(p.amount.toFixed(2)),
+      Cafe_Kg: p.coffee_kg ?? "",
+      Precio_Cafe_Kg: p.coffee_price_per_kg ?? "",
+      Nota: p.note ?? "",
+      Fecha: formatDate(p.created_at),
+    })),
+  );
+  XLSX.utils.book_append_sheet(wb, paymentsSheet, "Abonos");
+
+  if ((backup.coffee_sales ?? []).length > 0) {
+    const salesSheet = XLSX.utils.json_to_sheet(
+      (backup.coffee_sales ?? []).map((s) => ({
+        Kg_Vendidos: s.kg_sold,
+        Precio_Venta_Kg_USD: s.price_per_kg_sold,
+        Total_Recibido_USD: s.total_received_usd,
+        Nota: s.note ?? "",
+        Fecha: formatDate(s.created_at),
+      })),
+    );
+    XLSX.utils.book_append_sheet(wb, salesSheet, "Ventas_Cafe");
+  }
+
+  const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+  return new File([buf], `cuentasclaras-reporte-${dateStamp(backup.exported_at)}.xlsx`, {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+}
+
+/** Genera un reporte PDF legible para imprimir o compartir. */
+export async function buildPdfFile(backup: BackupData): Promise<File> {
+  const { jsPDF } = await import("jspdf");
+  const autoTable = (await import("jspdf-autotable")).default;
+
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const business = backup.settings.business_name || "Mi Negocio";
+  const totalDebt = backup.clients.filter((c) => c.total_debt > 0).reduce((s, c) => s + c.total_debt, 0);
+  const totalCredit = backup.clients.filter((c) => c.total_debt < 0).reduce((s, c) => s + -c.total_debt, 0);
+
+  doc.setFontSize(16);
+  doc.text(`Reporte de Cuentas — ${business}`, 14, 16);
+  doc.setFontSize(10);
+  doc.text(
+    `Fecha: ${formatDate(backup.exported_at)}  |  Por cobrar: ${formatUSD(totalDebt)}  |  A favor clientes: ${formatUSD(totalCredit)}`,
+    14,
+    23,
+  );
+
+  autoTable(doc, {
+    startY: 28,
+    head: [["Cliente", "CI / ID", "Teléfono / TG", "Estado", "Saldo USD"]],
+    body: backup.clients.map((c) => [
+      c.name,
+      c.cedula ?? "—",
+      [c.phone ?? "", c.telegram_username ? `@${c.telegram_username}` : ""].filter(Boolean).join(" / ") || "—",
+      c.total_debt > 0 ? "Pendiente" : c.total_debt < 0 ? "A favor" : "Al día",
+      c.total_debt < 0 ? `+${formatUSD(-c.total_debt)}` : formatUSD(c.total_debt),
+    ]),
+    styles: { fontSize: 9 },
+    headStyles: { fillColor: [4, 120, 87] },
+  });
+
+  const blob = doc.output("blob");
+  return new File([blob], `cuentasclaras-reporte-${dateStamp(backup.exported_at)}.pdf`, {
+    type: "application/pdf",
+  });
+}
+
+/** Genera un archivo Markdown (.md) limpio para documentación o repositorios de proyecto. */
+export function buildMarkdownProjectFile(backup: BackupData): File {
+  const business = backup.settings.business_name || "Mi Negocio";
+  const totalDebt = backup.clients.filter((c) => c.total_debt > 0).reduce((s, c) => s + c.total_debt, 0);
+  const clientName = new Map(backup.clients.map((c) => [c.id, c.name]));
+
+  const lines: string[] = [
+    `# Reporte de Cuentas — ${business}`,
+    ``,
+    `- **Exportado:** ${backup.exported_at}`,
+    `- **Tasa BCV:** ${backup.settings.exchange_rate_bcv ?? "No configurada"}`,
+    `- **Total por cobrar:** ${formatUSD(totalDebt)}`,
+    `- **Clientes:** ${backup.clients.length} | **Cuentas:** ${backup.accounts.length} | **Abonos:** ${backup.payments.length}`,
+    ``,
+    `## Directorio de Clientes`,
+    ``,
+    `| Cliente | Cédula / CI | Teléfono | Telegram | Saldo USD |`,
+    `|---|---|---|---|---:|`,
+    ...backup.clients.map(
+      (c) =>
+        `| ${c.name} | ${c.cedula ?? "—"} | ${c.phone ?? "—"} | ${c.telegram_username ? `@${c.telegram_username}` : "—"} | ${formatUSD(c.total_debt)} |`,
+    ),
+    ``,
+    `## Cuentas Pendientes`,
+    ``,
+    `| Fecha | Cliente | Detalle | Monto | Resta |`,
+    `|---|---|---|---:|---:|`,
+    ...backup.accounts
+      .filter((a) => !a.is_paid)
+      .map(
+        (a) =>
+          `| ${formatDate(a.created_at)} | ${clientName.get(a.client_id) ?? a.client_id} | ${a.description.replace(/\r?\n/g, " / ")} | ${formatUSD(a.amount)} | ${formatUSD(a.balance)} |`,
+      ),
+  ];
+
+  return new File([lines.join("\n")], `cuentasclaras-datos-${dateStamp(backup.exported_at)}.md`, {
+    type: "text/markdown;charset=utf-8",
+  });
+}
+
+/** Genera un archivo .md estructurado como Contexto de IA para analizar el negocio en ChatGPT/Claude/Gemini. */
+export function buildAiContextFile(backup: BackupData): File {
+  const business = backup.settings.business_name || "Mi Negocio";
+  const totalDebt = backup.clients.filter((c) => c.total_debt > 0).reduce((s, c) => s + c.total_debt, 0);
+  const totalCredit = backup.clients.filter((c) => c.total_debt < 0).reduce((s, c) => s + -c.total_debt, 0);
+  const coffeeInKg = backup.payments.reduce((s, p) => s + (p.coffee_kg ?? 0), 0);
+  const coffeeSoldKg = (backup.coffee_sales ?? []).reduce((s, x) => s + x.kg_sold, 0);
+
+  const content = [
+    `# Contexto de Negocio para IA — ${business} (CuentasClaras)`,
+    ``,
+    `Eres un asistente contable y de cobranza para **${business}**. Usa exclusivamente los datos reales de abajo para responder preguntas, redactar mensajes de cobro cordiales o analizar flujo de caja.`,
+    ``,
+    `## Resumen Ejecutivo (${formatDate(backup.exported_at)})`,
+    `- **Total por cobrar en la calle:** ${formatUSD(totalDebt)}`,
+    `- **Saldo total a favor de clientes:** ${formatUSD(totalCredit)}`,
+    `- **Tasa BCV registrada:** ${backup.settings.exchange_rate_bcv ?? "N/A"}`,
+    `- **Café en posesión:** ${(coffeeInKg - coffeeSoldKg).toFixed(3)} kg (Recibidos: ${coffeeInKg.toFixed(3)} kg | Vendidos: ${coffeeSoldKg.toFixed(3)} kg)`,
+    ``,
+    `## Reglas de Negocio`,
+    `- \`total_debt = SUMA(accounts.amount) - SUMA(payments.amount)\``,
+    `- \`total_debt > 0\` significa deuda pendiente; \`total_debt < 0\` significa saldo a favor del cliente.`,
+    ``,
+    `## Base de Datos Completa (JSON)`,
+    "```json",
+    JSON.stringify(backup, null, 2),
+    "```",
+  ].join("\n");
+
+  return new File([content], `cuentasclaras-contexto-ia-${dateStamp(backup.exported_at)}.md`, {
+    type: "text/markdown;charset=utf-8",
   });
 }
 
@@ -213,7 +402,9 @@ const backupSchema = z.object({
     z.object({
       id: uuidSchema,
       name: z.string().min(1),
-      phone: z.string().regex(/^\+[1-9][0-9]{7,14}$/, "Teléfono E.164 inválido"),
+      phone: z.string().regex(/^\+[1-9][0-9]{7,14}$/, "Teléfono E.164 inválido").nullable().optional().default(null),
+      cedula: z.string().nullable().optional().default(null),
+      telegram_username: z.string().nullable().optional().default(null),
       initial_debt: numCoerce.optional().default(0),
       total_debt: numCoerce.optional().default(0),
       created_at: z.string(),

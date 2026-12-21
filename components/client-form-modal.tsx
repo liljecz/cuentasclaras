@@ -8,18 +8,18 @@ import { Modal } from "./ui/modal";
 import { useToast } from "./ui/toast";
 import { createClient, updateClient } from "@/lib/data";
 import { formatUSD, parseAmount } from "@/lib/money";
-import { COUNTRY_PREFIXES, DEFAULT_PREFIX, normalizePhone } from "@/lib/phone";
+import { COUNTRY_PREFIXES, DEFAULT_PREFIX, normalizeCedula, normalizePhone } from "@/lib/phone";
 import type { Client } from "@/types";
 
 interface Props {
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
-  /** Si se pasa, el modal edita este cliente (sin deuda inicial). */
   client?: Client;
 }
 
-function splitPhone(phone: string): { prefix: string; local: string } {
+function splitPhone(phone: string | null | undefined): { prefix: string; local: string } {
+  if (!phone) return { prefix: DEFAULT_PREFIX, local: "" };
   const match = [...COUNTRY_PREFIXES]
     .sort((a, b) => b.code.length - a.code.length)
     .find((p) => phone.startsWith(p.code));
@@ -29,37 +29,50 @@ function splitPhone(phone: string): { prefix: string; local: string } {
 }
 
 export function ClientFormModal({ open, onClose, onSaved, client }: Props) {
-  const initial = client ? splitPhone(client.phone) : { prefix: DEFAULT_PREFIX, local: "" };
+  const initial = splitPhone(client?.phone);
   const [name, setName] = useState(client?.name ?? "");
   const [prefix, setPrefix] = useState(initial.prefix);
   const [phone, setPhone] = useState(initial.local);
+  const [cedula, setCedula] = useState(client?.cedula ?? "");
+  const [telegram, setTelegram] = useState(client?.telegram_username ?? "");
   const [debt, setDebt] = useState("");
-  const [errors, setErrors] = useState<{ name?: string; phone?: string; debt?: string }>({});
+  const [errors, setErrors] = useState<{ name?: string; phone?: string; cedula?: string; debt?: string }>({});
   const [saving, setSaving] = useState(false);
   const toast = useToast();
   const router = useRouter();
 
-  const normalized = phone ? normalizePhone(phone, prefix) : null;
+  const normalizedPhone = phone.trim() ? normalizePhone(phone, prefix) : null;
+  const normalizedCedula = cedula.trim() ? normalizeCedula(cedula) : null;
   const debtValue = debt ? parseAmount(debt) : 0;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs: typeof errors = {};
     if (!name.trim()) errs.name = "Escribe el nombre del cliente";
-    if (!normalized) errs.phone = "Teléfono inválido. Ej: 0414-1234567";
+    if (phone.trim() && !normalizedPhone) errs.phone = "Teléfono inválido. Ej: 0414-1234567";
+    if (cedula.trim() && !normalizedCedula) errs.cedula = "Cédula inválida. Ej: V-12345678";
+    if (!normalizedPhone && !normalizedCedula) {
+      errs.phone = "Ingresa al menos un Teléfono o una Cédula (ID único)";
+    }
     if (debtValue === null || debtValue < 0) errs.debt = "Monto inválido";
     setErrors(errs);
     if (Object.keys(errs).length) return;
 
     setSaving(true);
     try {
+      const cleanTg = telegram.trim().replace(/^@/, "") || null;
       if (client) {
-        await updateClient(client.id, { name: name.trim(), phone: normalized! });
+        await updateClient(client.id, {
+          name: name.trim(),
+          phone: normalizedPhone,
+          cedula: normalizedCedula,
+          telegram_username: cleanTg,
+        });
         toast.success("Cliente actualizado");
         onSaved();
         onClose();
       } else {
-        const created = await createClient(name.trim(), normalized!, debtValue ?? 0);
+        const created = await createClient(name.trim(), normalizedPhone, debtValue ?? 0, normalizedCedula, cleanTg);
         toast.success(`Cliente ${created.name} creado`);
         onSaved();
         onClose();
@@ -80,9 +93,22 @@ export function ClientFormModal({ open, onClose, onSaved, client }: Props) {
         </Field>
 
         <Field
-          label="Teléfono (WhatsApp)"
+          label="Cédula / CI (ID único anti-duplicados)"
+          error={errors.cedula}
+          hint={normalizedCedula ? `Se guardará como ${normalizedCedula}` : "Opcional si pones teléfono. Ej: V-12345678"}
+        >
+          <Input
+            value={cedula}
+            onChange={(e) => setCedula(e.target.value.toUpperCase())}
+            placeholder="V-12345678"
+            autoComplete="off"
+          />
+        </Field>
+
+        <Field
+          label="Teléfono (WhatsApp / Telegram)"
           error={errors.phone}
-          hint={normalized ? `Se guardará como ${normalized}` : "Solo números. Ej: 0414-1234567"}
+          hint={normalizedPhone ? `Se guardará como ${normalizedPhone}` : "Opcional si pones cédula. Ej: 0414-1234567"}
         >
           <div className="grid grid-cols-[6.75rem_1fr] gap-2">
             <select
@@ -107,6 +133,15 @@ export function ClientFormModal({ open, onClose, onSaved, client }: Props) {
               className="min-w-0"
             />
           </div>
+        </Field>
+
+        <Field label="Usuario de Telegram (opcional)" hint="Útil si el cliente perdió el chip o prefiere Telegram (@usuario)">
+          <Input
+            value={telegram}
+            onChange={(e) => setTelegram(e.target.value.replace(/\s+/g, ""))}
+            placeholder="@usuario"
+            autoComplete="off"
+          />
         </Field>
 
         {!client && (

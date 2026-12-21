@@ -14,7 +14,7 @@ import { formatPhone } from "@/lib/phone";
 import { useLoader } from "@/lib/use-loader";
 import type { Client } from "@/types";
 
-type Tab = "debt" | "clear";
+type Tab = "debt" | "clear" | "all";
 
 const normalizeText = (s: string) =>
   s
@@ -52,14 +52,23 @@ export default function DashboardPage() {
   }, [clients]);
 
   const filtered = useMemo(() => {
-    const base = tab === "debt" ? [...debtors].sort((a, b) => b.total_debt - a.total_debt) : clear;
+    const allList = clients ?? [];
+    const base =
+      tab === "debt"
+        ? [...debtors].sort((a, b) => b.total_debt - a.total_debt)
+        : tab === "clear"
+          ? clear
+          : allList;
     const q = normalizeText(query.trim());
     if (!q) return base;
     const digits = q.replace(/\D/g, "");
     return base.filter(
-      (c) => normalizeText(c.name).includes(q) || (digits.length >= 3 && c.phone.replace(/\D/g, "").includes(digits.replace(/^0/, ""))),
+      (c) =>
+        normalizeText(c.name).includes(q) ||
+        (c.cedula && normalizeText(c.cedula).includes(q)) ||
+        (digits.length >= 3 && (c.phone ?? "").replace(/\D/g, "").includes(digits.replace(/^0/, ""))),
     );
-  }, [tab, debtors, clear, query]);
+  }, [tab, debtors, clear, clients, query]);
 
   const bs = toBs(totalReceivable, rate);
 
@@ -134,19 +143,22 @@ export default function DashboardPage() {
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Buscar por nombre o teléfono…"
+          placeholder="Buscar por nombre, teléfono o cédula (CI)…"
           className="h-12 w-full rounded-2xl border border-slate-200 bg-white pl-11 pr-4 shadow-sm focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-500/15"
           aria-label="Buscar cliente"
         />
       </div>
 
       {/* Pestañas */}
-      <div className="grid grid-cols-2 rounded-2xl bg-slate-200/70 p-1" role="tablist">
+      <div className="grid grid-cols-3 rounded-2xl bg-slate-200/70 p-1" role="tablist">
         <TabButton active={tab === "debt"} onClick={() => setTab("debt")}>
           Con deuda ({debtors.length})
         </TabButton>
         <TabButton active={tab === "clear"} onClick={() => setTab("clear")}>
           Al día ({clear.length}){creditCount > 0 ? ` · ${creditCount} a favor` : ""}
+        </TabButton>
+        <TabButton active={tab === "all"} onClick={() => setTab("all")}>
+          Todos ({clients?.length ?? 0})
         </TabButton>
       </div>
 
@@ -283,7 +295,11 @@ function ClientRow({
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-semibold text-slate-900">{client.name}</span>
-          <span className="block truncate text-sm text-slate-500">{formatPhone(client.phone)}</span>
+          <span className="block truncate text-xs text-slate-500">
+            {client.cedula ? `${client.cedula} · ` : ""}
+            {formatPhone(client.phone)}
+            {client.telegram_username ? ` · @${client.telegram_username}` : ""}
+          </span>
         </span>
         <span className="shrink-0 text-right">
           {owes ? (

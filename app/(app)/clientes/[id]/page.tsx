@@ -147,9 +147,17 @@ export default function ClientDetailPage() {
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="truncate text-2xl font-bold text-slate-900">{client.name}</h1>
-            <a href={`tel:${client.phone}`} className="text-slate-500 hover:underline">
-              {formatPhone(client.phone)}
-            </a>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-slate-500">
+              {client.cedula && <span className="font-mono font-semibold text-slate-700">{client.cedula}</span>}
+              {client.phone ? (
+                <a href={`tel:${client.phone}`} className="hover:underline">
+                  {formatPhone(client.phone)}
+                </a>
+              ) : (
+                <span>Sin teléfono</span>
+              )}
+              {client.telegram_username && <span>✈️ @{client.telegram_username}</span>}
+            </div>
           </div>
           <button
             type="button"
@@ -183,7 +191,7 @@ export default function ClientDetailPage() {
           💵 {owes ? "Abono" : "Saldo a favor"}
         </Button>
         <Button size="lg" variant="whatsapp" onClick={() => setDialog({ type: "whatsapp", mode: owes ? "current" : "paid" })} className="col-span-2 h-14">
-          <WhatsAppIcon /> Enviar estado por WhatsApp
+          <WhatsAppIcon /> Enviar estado (WhatsApp / Telegram)
         </Button>
         {owes && (
           <Button
