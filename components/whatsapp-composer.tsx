@@ -6,6 +6,7 @@ import { Modal } from "./ui/modal";
 import { Field, Textarea, inputClass } from "./ui/field";
 import { useToast } from "./ui/toast";
 import { useSettings } from "./settings-provider";
+import { updateSettings } from "@/lib/data";
 import { formatPhone } from "@/lib/phone";
 import {
   TEMPLATE_OPTIONS,
@@ -27,11 +28,11 @@ interface Props {
 
 /** Componente reutilizable de envío "Click to Message" por WhatsApp. */
 export function WhatsAppComposer({ open, onClose, client, accounts, payments, initialMode = "current" }: Props) {
-  const { rate, businessName } = useSettings();
+  const { rate, businessName, whatsappIncludeBs, reload } = useSettings();
   const toast = useToast();
   const [mode, setMode] = useState<TemplateMode>(initialMode);
   const [text, setText] = useState(() => generateCordial(initialMode, client.name, businessName));
-  const [includeBs, setIncludeBs] = useState(true);
+  const [includeBs, setIncludeBs] = useState(whatsappIncludeBs);
 
   const message = useMemo(
     () =>
@@ -133,7 +134,13 @@ export function WhatsAppComposer({ open, onClose, client, accounts, payments, in
               <input
                 type="checkbox"
                 checked={includeBs}
-                onChange={(e) => setIncludeBs(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setIncludeBs(checked);
+                  updateSettings({ whatsapp_include_bs: checked })
+                    .then(() => reload())
+                    .catch(() => {});
+                }}
                 className="size-4 accent-emerald-600"
               />
               Incluir Bs. en el mensaje ($ y Bs. · tasa {rate})

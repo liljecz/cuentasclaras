@@ -42,14 +42,17 @@ create table if not exists public.invite_codes (
 );
 
 create table if not exists public.settings (
-  user_id           uuid primary key references public.users(id) on delete cascade,
-  business_name     text not null default 'Mi Negocio',
-  exchange_rate_bcv numeric(14,4) check (exchange_rate_bcv is null or exchange_rate_bcv > 0),
-  rate_updated_at   timestamptz,
-  currency_base     text not null default 'USD',
-  pin_hash          text,
-  updated_at        timestamptz not null default now()
+  user_id             uuid primary key references public.users(id) on delete cascade,
+  business_name       text not null default 'Mi Negocio',
+  exchange_rate_bcv   numeric(14,4) check (exchange_rate_bcv is null or exchange_rate_bcv > 0),
+  rate_updated_at     timestamptz,
+  currency_base       text not null default 'USD',
+  whatsapp_include_bs boolean not null default true,
+  pin_hash            text,
+  updated_at          timestamptz not null default now()
 );
+
+alter table public.settings add column if not exists whatsapp_include_bs boolean not null default true;
 
 create table if not exists public.clients (
   id           uuid primary key default gen_random_uuid(),

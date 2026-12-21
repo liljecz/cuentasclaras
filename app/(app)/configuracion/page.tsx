@@ -52,12 +52,14 @@ function BusinessAndRateCard() {
   const toast = useToast();
   const [name, setName] = useState<string | null>(null);
   const [rateInput, setRateInput] = useState<string | null>(null);
+  const [includeBsInput, setIncludeBsInput] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
   const currentName = name ?? settings?.business_name ?? "";
   const currentRate =
     rateInput ?? (settings?.exchange_rate_bcv ? String(settings.exchange_rate_bcv).replace(".", ",") : "");
+  const currentIncludeBs = includeBsInput ?? settings?.whatsapp_include_bs ?? true;
 
   const onSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,9 +73,11 @@ function BusinessAndRateCard() {
       await updateSettings({
         business_name: currentName.trim(),
         exchange_rate_bcv: parsedRate,
+        whatsapp_include_bs: currentIncludeBs,
       });
       setName(null);
       setRateInput(null);
+      setIncludeBsInput(null);
       reload();
       toast.success("Configuración guardada");
     } catch (err) {
@@ -143,6 +147,16 @@ function BusinessAndRateCard() {
             </Button>
           </div>
         </Field>
+
+        <label className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700">
+          <input
+            type="checkbox"
+            checked={currentIncludeBs}
+            onChange={(e) => setIncludeBsInput(e.target.checked)}
+            className="size-4 accent-emerald-600"
+          />
+          Incluir conversión en Bs. ($ y Bs.) por defecto en mensajes de WhatsApp
+        </label>
 
         <Button type="submit" size="md" loading={saving}>
           Guardar cambios

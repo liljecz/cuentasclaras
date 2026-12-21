@@ -4,6 +4,7 @@ export interface Settings {
   exchange_rate_bcv: number | null;
   rate_updated_at: string | null;
   currency_base: string;
+  whatsapp_include_bs?: boolean;
   updated_at: string;
   is_admin?: boolean;
   username?: string;

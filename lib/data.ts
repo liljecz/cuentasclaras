@@ -230,7 +230,8 @@ export async function signOut(): Promise<void> {
 }
 
 // ---------------------------------------------------------------- Settings & PIN
-const SETTINGS_COLS = "user_id, business_name, exchange_rate_bcv, rate_updated_at, currency_base, updated_at";
+const SETTINGS_COLS =
+  "user_id, business_name, exchange_rate_bcv, rate_updated_at, currency_base, whatsapp_include_bs, updated_at";
 
 export async function fetchSettings(): Promise<Settings> {
   const user = await requireAuth();
@@ -244,7 +245,9 @@ export async function fetchSettings(): Promise<Settings> {
   });
 }
 
-export async function updateSettings(patch: Partial<Pick<Settings, "business_name" | "exchange_rate_bcv">>) {
+export async function updateSettings(
+  patch: Partial<Pick<Settings, "business_name" | "exchange_rate_bcv" | "whatsapp_include_bs">>,
+) {
   const user = await requireAuth();
   await runQuery(async () => {
     const db = await getDb();
@@ -259,6 +262,12 @@ export async function updateSettings(patch: Partial<Pick<Settings, "business_nam
         "update public.settings set exchange_rate_bcv = $1, rate_updated_at = now(), updated_at = now() where user_id = $2",
         [patch.exchange_rate_bcv ?? null, user.id],
       );
+    }
+    if ("whatsapp_include_bs" in patch && patch.whatsapp_include_bs !== undefined) {
+      await db.query("update public.settings set whatsapp_include_bs = $1, updated_at = now() where user_id = $2", [
+        patch.whatsapp_include_bs,
+        user.id,
+      ]);
     }
   });
 }
