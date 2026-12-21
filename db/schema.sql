@@ -4,6 +4,25 @@
 -- Se ejecuta automáticamente al iniciar el servidor (idempotente).
 -- =====================================================================
 
+-- Si la BD tenía el esquema anterior (single-tenant sin user_id), limpiar para crear el multi-tenant
+do $$
+begin
+  if exists (
+    select 1 from information_schema.tables where table_schema = 'public' and table_name = 'settings'
+  ) and not exists (
+    select 1 from information_schema.columns where table_schema = 'public' and table_name = 'settings' and column_name = 'user_id'
+  ) then
+    drop table if exists public.payments cascade;
+    drop table if exists public.accounts cascade;
+    drop table if exists public.clients cascade;
+    drop table if exists public.settings cascade;
+    drop function if exists public.create_client(text, text, numeric) cascade;
+    drop function if exists public.close_account(uuid, text) cascade;
+    drop function if exists public.close_all(uuid, text) cascade;
+    drop function if exists public.restore_backup(jsonb) cascade;
+  end if;
+end $$;
+
 create table if not exists public.users (
   id            uuid primary key default gen_random_uuid(),
   username      text not null unique check (length(trim(username)) >= 3),
