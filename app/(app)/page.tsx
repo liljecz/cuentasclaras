@@ -1,0 +1,180 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { ClientFormModal } from "@/components/client-form-modal";
+import { useSettings } from "@/components/settings-provider";
+import { ErrorBox, FullScreenLoader } from "@/components/ui/spinner";
+import { fetchClients } from "@/lib/data";
+import { formatBs, formatUSD, toBs } from "@/lib/money";
+import { formatPhone } from "@/lib/phone";
+import { useLoader } from "@/lib/use-loader";
+import type { Client } from "@/types";
+
+type Tab = "debt" | "clear";
+
+const normalizeText = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+
+export default function DashboardPage() {
+  const { data: clients, error, loading, reload } = useLoader(fetchClients, "clients");
+  const { rate } = useSettings();
+  const [query, setQuery] = useState("");
+  const [tab, setTab] = useState<Tab>("debt");
+  const [showNew, setShowNew] = useState(false);
+
+  const { totalReceivable, debtors, clear } = useMemo(() => {
+    const list = clients ?? [];
+    const debtors = list.filter((c) => c.total_debt > 0);
+    return {
+      totalReceivable: debtors.reduce((s, c) => s + c.total_debt, 0),
+      debtors,
+      clear: list.filter((c) => c.total_debt <= 0),
+    };
+  }, [clients]);
+
+  const filtered = useMemo(() => {
+    const base = tab === "debt" ? [...debtors].sort((a, b) => b.total_debt - a.total_debt) : clear;
+    const q = normalizeText(query.trim());
+    if (!q) return base;
+    const digits = q.replace(/\D/g, "");
+    return base.filter(
+      (c) => normalizeText(c.name).includes(q) || (digits.length >= 3 && c.phone.replace(/\D/g, "").includes(digits.replace(/^0/, ""))),
+    );
+  }, [tab, debtors, clear, query]);
+
+  const bs = toBs(totalReceivable, rate);
+
+  return (
+    <div className="space-y-4">
+      {/* Total por cobrar */}
+      <section className="sticky top-14 z-20 -mx-4 bg-slate-50 px-4 pb-2 pt-1">
+        <div className="rounded-3xl bg-gradient-to-br from-emerald-600 to-emerald-800 p-5 text-white shadow-lg">
+          <p className="text-sm font-medium text-emerald-100">Total por cobrar en la calle</p>
+          <p className="mt-1 text-4xl font-black tabular-nums tracking-tight">{formatUSD(totalReceivable)}</p>
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-sm text-emerald-100">
+            <span>{bs !== null ? `≈ ${formatBs(bs)} (tasa BCV ${rate})` : "Configura la tasa BCV para ver Bs."}</span>
+            <span>
+              {debtors.length} {debtors.length === 1 ? "cliente debe" : "clientes deben"}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Buscador */}
+      <div className="relative">
+        <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-slate-400">🔍</span>
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Buscar por nombre o teléfono…"
+          className="h-12 w-full rounded-2xl border border-slate-200 bg-white pl-11 pr-4 shadow-sm focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-500/15"
+          aria-label="Buscar cliente"
+        />
+      </div>
+
+      {/* Pestañas */}
+      <div className="grid grid-cols-2 rounded-2xl bg-slate-200/70 p-1" role="tablist">
+        <TabButton active={tab === "debt"} onClick={() => setTab("debt")}>
+          Con deuda ({debtors.length})
+        </TabButton>
+        <TabButton active={tab === "clear"} onClick={() => setTab("clear")}>
+          Al día ({clear.length})
+        </TabButton>
+      </div>
+
+      {/* Lista */}
+      {loading && !clients ? (
+        <FullScreenLoader label="Cargando clientes…" />
+      ) : error && !clients ? (
+        <ErrorBox message={error} onRetry={reload} />
+      ) : filtered.length === 0 ? (
+        <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-500">
+          {query
+            ? "No hay clientes que coincidan con la búsqueda."
+            : tab === "debt"
+              ? "🎉 Nadie debe nada. ¡Todo al día!"
+              : "Aún no hay clientes al día."}
+          {!clients?.length && (
+            <p className="mt-2 text-sm">Toca &quot;Nuevo cliente&quot; para registrar el primero.</p>
+          )}
+        </div>
+      ) : (
+        <ul className="space-y-2">
+          {filtered.map((c) => (
+            <ClientRow key={c.id} client={c} rate={rate} />
+          ))}
+        </ul>
+      )}
+
+      {/* Botón flotante */}
+      <button
+        type="button"
+        onClick={() => setShowNew(true)}
+        className="fixed bottom-24 right-4 z-30 flex h-14 items-center gap-2 rounded-full bg-amber-500 px-5 text-lg font-bold text-white shadow-xl hover:bg-amber-600 active:bg-amber-700 sm:bottom-8 sm:right-[max(1rem,calc(50vw-24rem))]"
+      >
+        <span className="text-2xl leading-none">＋</span> Nuevo cliente
+      </button>
+
+      {showNew && <ClientFormModal open onClose={() => setShowNew(false)} onSaved={reload} />}
+    </div>
+  );
+}
+
+function TabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={`h-10 rounded-xl text-sm font-semibold transition-colors ${active ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ClientRow({ client, rate }: { client: Client; rate: number | null }) {
+  const owes = client.total_debt > 0;
+  const favor = client.total_debt < 0;
+  const bs = owes ? toBs(client.total_debt, rate) : null;
+  const severe = client.total_debt >= 50;
+
+  return (
+    <li>
+      <Link
+        href={`/clientes/${client.id}`}
+        className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-colors hover:border-emerald-300 active:bg-slate-50"
+      >
+        <span
+          className={`grid size-11 shrink-0 place-items-center rounded-full text-lg font-bold ${owes ? (severe ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700") : "bg-emerald-100 text-emerald-700"}`}
+        >
+          {client.name.trim().charAt(0).toUpperCase()}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-semibold text-slate-900">{client.name}</span>
+          <span className="block truncate text-sm text-slate-500">{formatPhone(client.phone)}</span>
+        </span>
+        <span className="text-right">
+          {owes ? (
+            <>
+              <span className={`block text-lg font-bold tabular-nums ${severe ? "text-red-600" : "text-amber-600"}`}>
+                {formatUSD(client.total_debt)}
+              </span>
+              {bs !== null && <span className="block text-xs text-slate-500">{formatBs(bs)}</span>}
+            </>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-700">
+              ✓ {favor ? `A favor ${formatUSD(-client.total_debt)}` : "Al día"}
+            </span>
+          )}
+        </span>
+      </Link>
+    </li>
+  );
+}

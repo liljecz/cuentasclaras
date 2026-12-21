@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+@keyframes sheet {
+  from {
+    transform: translateY(16px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Evita el zoom automático de iOS al enfocar inputs */
+input,
+textarea,
+select {
+  font-size: 16px;
+}
