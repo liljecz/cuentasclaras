@@ -79,12 +79,12 @@ export function buildMessage(mode: TemplateMode, ctx: MessageContext): string {
       if (last?.kind === "account") {
         lines.push(`📝 *Última nota* (${formatDate(last.item.created_at)}):`);
         lines.push(indent(last.item.description));
-        lines.push(`   Monto: ${formatUSD(last.item.amount)}`);
+        lines.push(`   Monto: ${money(last.item.amount, ctx)}`);
         lines.push("");
-        lines.push(`Saldo anterior: ${formatUSD(debt - last.item.amount)}`);
+        lines.push(`Saldo anterior: ${money(debt - last.item.amount, ctx)}`);
       } else if (last?.kind === "payment") {
-        lines.push(`💵 *Último abono* (${formatDate(last.item.created_at)}): ${formatUSD(last.item.amount)}${last.item.note ? ` — ${last.item.note}` : ""}`);
-        lines.push(`Saldo anterior: ${formatUSD(debt + last.item.amount)}`);
+        lines.push(`💵 *Último abono* (${formatDate(last.item.created_at)}): ${money(last.item.amount, ctx)}${last.item.note ? ` — ${last.item.note}` : ""}`);
+        lines.push(`Saldo anterior: ${money(debt + last.item.amount, ctx)}`);
       }
     }
 
@@ -94,8 +94,8 @@ export function buildMessage(mode: TemplateMode, ctx: MessageContext): string {
         lines.push(`📋 *Notas pendientes* (${pending.length}):`);
         pending.forEach((a, i) => {
           const desc = a.description.trim().split(/\r?\n/).join(", ");
-          const partial = a.balance < a.amount ? ` (resta ${formatUSD(a.balance)})` : "";
-          lines.push(`${i + 1}. ${formatDate(a.created_at)} — ${desc}: ${formatUSD(a.amount)}${partial}`);
+          const partial = a.balance < a.amount ? ` (resta ${money(a.balance, ctx)})` : "";
+          lines.push(`${i + 1}. ${formatDate(a.created_at)} — ${desc}: ${money(a.amount, ctx)}${partial}`);
         });
         lines.push("");
       }
@@ -103,14 +103,14 @@ export function buildMessage(mode: TemplateMode, ctx: MessageContext): string {
 
     if (mode === "history") {
       const totalNotes = ctx.accounts.reduce((s, a) => s + a.amount, 0);
-      lines.push(`Total de notas: ${formatUSD(totalNotes)}`);
+      lines.push(`Total de notas: ${money(totalNotes, ctx)}`);
       if (ctx.payments.length) {
         lines.push(`💵 *Abonos realizados* (${ctx.payments.length}):`);
         ctx.payments.forEach((p) => {
-          lines.push(`• ${formatDate(p.created_at)} — ${formatUSD(p.amount)}${p.note ? ` (${p.note})` : ""}`);
+          lines.push(`• ${formatDate(p.created_at)} — ${money(p.amount, ctx)}${p.note ? ` (${p.note})` : ""}`);
         });
         const totalPaid = ctx.payments.reduce((s, p) => s + p.amount, 0);
-        lines.push(`Total abonado: ${formatUSD(totalPaid)}`);
+        lines.push(`Total abonado: ${money(totalPaid, ctx)}`);
       } else {
         lines.push("Aún no hay abonos registrados.");
       }

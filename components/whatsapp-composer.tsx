@@ -129,14 +129,14 @@ export function WhatsAppComposer({ open, onClose, client, accounts, payments, in
             ✨ Generar saludo cordial
           </Button>
           {rate ? (
-            <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+            <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-700">
               <input
                 type="checkbox"
                 checked={includeBs}
                 onChange={(e) => setIncludeBs(e.target.checked)}
-                className="size-5 accent-emerald-600"
+                className="size-4 accent-emerald-600"
               />
-              Incluir referencia en Bs. (tasa {rate})
+              Incluir Bs. en el mensaje ($ y Bs. · tasa {rate})
             </label>
           ) : (
             <span className="text-xs text-slate-400">Configura la tasa BCV para incluir Bs.</span>

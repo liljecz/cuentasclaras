@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "./ui/button";
-import { Field, Input, MoneyInput, inputClass } from "./ui/field";
+import { Field, Input, MoneyInput } from "./ui/field";
 import { Modal } from "./ui/modal";
 import { useToast } from "./ui/toast";
 import { createClient, updateClient } from "@/lib/data";
@@ -84,11 +84,11 @@ export function ClientFormModal({ open, onClose, onSaved, client }: Props) {
           error={errors.phone}
           hint={normalized ? `Se guardará como ${normalized}` : "Solo números. Ej: 0414-1234567"}
         >
-          <div className="flex gap-2">
+          <div className="grid grid-cols-[6.75rem_1fr] gap-2">
             <select
               value={prefix}
               onChange={(e) => setPrefix(e.target.value)}
-              className={`${inputClass} h-12 w-32 shrink-0 px-2`}
+              className="h-12 w-full rounded-xl border border-slate-300 bg-white px-2 text-base text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-500/15"
               aria-label="Código de país"
             >
               {COUNTRY_PREFIXES.map((p) => (
@@ -104,6 +104,7 @@ export function ClientFormModal({ open, onClose, onSaved, client }: Props) {
               onChange={(e) => setPhone(e.target.value.replace(/[^\d+\s\-().]/g, ""))}
               placeholder="0414-1234567"
               autoComplete="off"
+              className="min-w-0"
             />
           </div>
         </Field>
