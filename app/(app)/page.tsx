@@ -5,7 +5,8 @@ import { useMemo, useState } from "react";
 import { ClientFormModal } from "@/components/client-form-modal";
 import { useSettings } from "@/components/settings-provider";
 import { ErrorBox, FullScreenLoader } from "@/components/ui/spinner";
-import { fetchClients } from "@/lib/data";
+import { useToast } from "@/components/ui/toast";
+import { fetchClients, syncBcvRateAction } from "@/lib/data";
 import { formatBs, formatUSD, toBs } from "@/lib/money";
 import { formatPhone } from "@/lib/phone";
 import { useLoader } from "@/lib/use-loader";
@@ -21,10 +22,12 @@ const normalizeText = (s: string) =>
 
 export default function DashboardPage() {
   const { data: clients, error, loading, reload } = useLoader(fetchClients, "clients");
-  const { rate } = useSettings();
+  const { rate, reload: reloadSettings } = useSettings();
+  const toast = useToast();
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<Tab>("debt");
   const [showNew, setShowNew] = useState(false);
+  const [syncingBcv, setSyncingBcv] = useState(false);
 
   const { totalReceivable, debtors, clear } = useMemo(() => {
     const list = clients ?? [];
@@ -56,7 +59,28 @@ export default function DashboardPage() {
           <p className="text-sm font-medium text-emerald-100">Total por cobrar en la calle</p>
           <p className="mt-1 text-4xl font-black tabular-nums tracking-tight">{formatUSD(totalReceivable)}</p>
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-sm text-emerald-100">
-            <span>{bs !== null ? `≈ ${formatBs(bs)} (tasa BCV ${rate})` : "Configura la tasa BCV para ver Bs."}</span>
+            <span className="flex flex-wrap items-center gap-2">
+              <span>{bs !== null ? `≈ ${formatBs(bs)} (tasa BCV ${rate})` : "Sin tasa BCV"}</span>
+              <button
+                type="button"
+                disabled={syncingBcv}
+                onClick={async () => {
+                  setSyncingBcv(true);
+                  try {
+                    const res = await syncBcvRateAction();
+                    reloadSettings();
+                    toast.success(`Tasa BCV: Bs. ${String(res.rate).replace(".", ",")}`);
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "No se pudo consultar BCV");
+                  } finally {
+                    setSyncingBcv(false);
+                  }
+                }}
+                className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-50"
+              >
+                {syncingBcv ? "Actualizando…" : "🔄 BCV hoy"}
+              </button>
+            </span>
             <span>
               {debtors.length} {debtors.length === 1 ? "cliente debe" : "clientes deben"}
             </span>

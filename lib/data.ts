@@ -263,6 +263,42 @@ export async function updateSettings(patch: Partial<Pick<Settings, "business_nam
   });
 }
 
+/** Consulta la tasa oficial BCV desde DolarAPI y la guarda en settings del usuario. */
+export async function syncBcvRateAction(): Promise<{ rate: number }> {
+  const user = await requireAuth();
+  let rate: number | null = null;
+
+  try {
+    const res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { promedio?: number; venta?: number; compra?: number };
+      const candidate = Number(json.promedio ?? json.venta ?? json.compra);
+      if (Number.isFinite(candidate) && candidate > 0) {
+        rate = Math.round(candidate * 10000) / 10000;
+      }
+    }
+  } catch {
+    // Se maneja abajo si no se obtuvo tasa válida
+  }
+
+  if (!rate) {
+    throw new Error("No se pudo obtener la tasa BCV en este momento. Puedes ingresarla manualmente.");
+  }
+
+  await runQuery(async () => {
+    const db = await getDb();
+    await db.query(
+      "update public.settings set exchange_rate_bcv = $1, rate_updated_at = now(), updated_at = now() where user_id = $2",
+      [rate, user.id],
+    );
+  });
+
+  return { rate };
+}
+
 export async function hasPin(): Promise<boolean> {
   const user = await requireAuth();
   return runQuery(async () => {

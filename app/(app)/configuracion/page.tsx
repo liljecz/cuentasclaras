@@ -24,7 +24,7 @@ import {
   whatsappBackupNoteUrl,
   type ValidatedBackup,
 } from "@/lib/backup";
-import { changeOwnPasswordAction, setPin, signOut, updateSettings } from "@/lib/data";
+import { changeOwnPasswordAction, setPin, signOut, syncBcvRateAction, updateSettings } from "@/lib/data";
 import { formatDate, formatDateTime, parseAmount } from "@/lib/money";
 import type { BackupData } from "@/types";
 
@@ -53,6 +53,7 @@ function BusinessAndRateCard() {
   const [name, setName] = useState<string | null>(null);
   const [rateInput, setRateInput] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   const currentName = name ?? settings?.business_name ?? "";
   const currentRate =
@@ -106,17 +107,40 @@ function BusinessAndRateCard() {
               : "Déjala vacía si solo quieres mostrar montos en USD"
           }
         >
-          <div className="relative">
-            <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-sm font-semibold text-slate-400">
-              Bs.
-            </span>
-            <Input
-              inputMode="decimal"
-              value={currentRate}
-              onChange={(e) => setRateInput(e.target.value)}
-              placeholder="Ej: 68,50"
-              className="pl-12 font-bold tabular-nums"
-            />
+          <div className="flex flex-wrap gap-2">
+            <div className="relative min-w-[160px] flex-1">
+              <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-sm font-semibold text-slate-400">
+                Bs.
+              </span>
+              <Input
+                inputMode="decimal"
+                value={currentRate}
+                onChange={(e) => setRateInput(e.target.value)}
+                placeholder="Ej: 68,50"
+                className="pl-12 font-bold tabular-nums"
+              />
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              loading={syncing}
+              onClick={async () => {
+                setSyncing(true);
+                try {
+                  const { rate } = await syncBcvRateAction();
+                  setRateInput(null);
+                  reload();
+                  toast.success(`Tasa BCV actualizada: Bs. ${String(rate).replace(".", ",")}`);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "No se pudo consultar BCV");
+                } finally {
+                  setSyncing(false);
+                }
+              }}
+            >
+              🔄 Tasa BCV hoy
+            </Button>
           </div>
         </Field>
 
