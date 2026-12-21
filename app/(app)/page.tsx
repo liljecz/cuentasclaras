@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ClientFormModal } from "@/components/client-form-modal";
 import { useSettings } from "@/components/settings-provider";
+import { ConfirmDialog } from "@/components/ui/modal";
 import { ErrorBox, FullScreenLoader } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
-import { fetchClients, syncBcvRateAction } from "@/lib/data";
+import { deleteClient, fetchClients, syncBcvRateAction } from "@/lib/data";
 import { formatBs, formatUSD, toBs } from "@/lib/money";
 import { formatPhone } from "@/lib/phone";
 import { useLoader } from "@/lib/use-loader";
@@ -27,6 +28,9 @@ export default function DashboardPage() {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<Tab>("debt");
   const [showNew, setShowNew] = useState(false);
+  const [editingClient, setEditingClient] = useState<Client | null>(null);
+  const [deletingClient, setDeletingClient] = useState<Client | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
   const [syncingBcv, setSyncingBcv] = useState(false);
 
   const { totalReceivable, debtors, clear } = useMemo(() => {
@@ -130,7 +134,13 @@ export default function DashboardPage() {
       ) : (
         <ul className="space-y-2">
           {filtered.map((c) => (
-            <ClientRow key={c.id} client={c} rate={rate} />
+            <ClientRow
+              key={c.id}
+              client={c}
+              rate={rate}
+              onEdit={() => setEditingClient(c)}
+              onDelete={() => setDeletingClient(c)}
+            />
           ))}
         </ul>
       )}
@@ -145,6 +155,39 @@ export default function DashboardPage() {
       </button>
 
       {showNew && <ClientFormModal open onClose={() => setShowNew(false)} onSaved={reload} />}
+      {editingClient && (
+        <ClientFormModal open client={editingClient} onClose={() => setEditingClient(null)} onSaved={reload} />
+      )}
+      <ConfirmDialog
+        open={Boolean(deletingClient)}
+        danger
+        title="Eliminar cliente"
+        message={
+          deletingClient && (
+            <p>
+              ¿Seguro que deseas eliminar a <strong>{deletingClient.name}</strong> con todo su historial de cuentas y abonos?
+              Esta acción no se puede deshacer.
+            </p>
+          )
+        }
+        confirmLabel="Eliminar"
+        loading={deletingBusy}
+        onClose={() => !deletingBusy && setDeletingClient(null)}
+        onConfirm={async () => {
+          if (!deletingClient) return;
+          setDeletingBusy(true);
+          try {
+            await deleteClient(deletingClient.id);
+            toast.success("Cliente eliminado");
+            setDeletingClient(null);
+            reload();
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : "No se pudo eliminar");
+          } finally {
+            setDeletingBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }
@@ -163,18 +206,25 @@ function TabButton({ active, onClick, children }: { active: boolean; onClick: ()
   );
 }
 
-function ClientRow({ client, rate }: { client: Client; rate: number | null }) {
+function ClientRow({
+  client,
+  rate,
+  onEdit,
+  onDelete,
+}: {
+  client: Client;
+  rate: number | null;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
   const owes = client.total_debt > 0;
   const favor = client.total_debt < 0;
   const bs = owes ? toBs(client.total_debt, rate) : null;
   const severe = client.total_debt >= 50;
 
   return (
-    <li>
-      <Link
-        href={`/clientes/${client.id}`}
-        className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-colors hover:border-emerald-300 active:bg-slate-50"
-      >
+    <li className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 pl-4 shadow-sm transition-colors hover:border-emerald-300">
+      <Link href={`/clientes/${client.id}`} className="flex min-w-0 flex-1 items-center gap-3 py-1">
         <span
           className={`grid size-11 shrink-0 place-items-center rounded-full text-lg font-bold ${owes ? (severe ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700") : "bg-emerald-100 text-emerald-700"}`}
         >
@@ -184,7 +234,7 @@ function ClientRow({ client, rate }: { client: Client; rate: number | null }) {
           <span className="block truncate font-semibold text-slate-900">{client.name}</span>
           <span className="block truncate text-sm text-slate-500">{formatPhone(client.phone)}</span>
         </span>
-        <span className="text-right">
+        <span className="shrink-0 text-right">
           {owes ? (
             <>
               <span className={`block text-lg font-bold tabular-nums ${severe ? "text-red-600" : "text-amber-600"}`}>
@@ -199,6 +249,24 @@ function ClientRow({ client, rate }: { client: Client; rate: number | null }) {
           )}
         </span>
       </Link>
+      <div className="flex shrink-0 items-center gap-1 border-l border-slate-100 pl-2">
+        <button
+          type="button"
+          onClick={onEdit}
+          aria-label={`Editar ${client.name}`}
+          className="grid size-9 place-items-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+        >
+          ✏️
+        </button>
+        <button
+          type="button"
+          onClick={onDelete}
+          aria-label={`Eliminar ${client.name}`}
+          className="grid size-9 place-items-center rounded-xl text-slate-400 hover:bg-red-50 hover:text-red-600"
+        >
+          🗑️
+        </button>
+      </div>
     </li>
   );
 }
