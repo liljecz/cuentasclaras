@@ -54,6 +54,7 @@ export default function ClientDetailPage() {
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [waiveDebt, setWaiveDebt] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const fetchDetail = useCallback(async (): Promise<Data | null> => {
@@ -159,14 +160,17 @@ export default function ClientDetailPage() {
           </button>
         </div>
 
-        <div className={`mt-4 rounded-2xl p-4 ${owes ? "bg-amber-50" : "bg-emerald-50"}`}>
-          <p className={`text-sm font-medium ${owes ? "text-amber-800" : "text-emerald-800"}`}>
-            {owes ? "Saldo pendiente" : client.total_debt < 0 ? "Saldo a favor" : "Cuenta al día"}
+        <div className={`mt-4 rounded-2xl p-4 ${owes ? "bg-amber-50" : client.total_debt < 0 ? "bg-sky-50" : "bg-emerald-50"}`}>
+          <p className={`text-sm font-medium ${owes ? "text-amber-800" : client.total_debt < 0 ? "text-sky-800" : "text-emerald-800"}`}>
+            {owes ? "Saldo pendiente" : client.total_debt < 0 ? "💎 Saldo a favor del cliente" : "Cuenta al día"}
           </p>
-          <p className={`text-4xl font-black tabular-nums ${owes ? "text-amber-700" : "text-emerald-700"}`}>
+          <p className={`text-4xl font-black tabular-nums ${owes ? "text-amber-700" : client.total_debt < 0 ? "text-sky-700" : "text-emerald-700"}`}>
             {owes || client.total_debt < 0 ? formatUSD(Math.abs(client.total_debt)) : "✓ $0,00"}
           </p>
           {bs !== null && <p className="text-sm text-amber-800">≈ {formatBs(bs)}</p>}
+          {client.total_debt < 0 && (
+            <p className="mt-1 text-xs text-sky-700">Se descontará automáticamente de sus próximas cuentas.</p>
+          )}
         </div>
       </section>
 
@@ -176,14 +180,22 @@ export default function ClientDetailPage() {
           📝 Nueva cuenta
         </Button>
         <Button size="lg" onClick={() => setDialog({ type: "payment" })} className="col-span-1 h-16">
-          💵 Abono
+          💵 {owes ? "Abono" : "Saldo a favor"}
         </Button>
         <Button size="lg" variant="whatsapp" onClick={() => setDialog({ type: "whatsapp", mode: owes ? "current" : "paid" })} className="col-span-2 h-14">
           <WhatsAppIcon /> Enviar estado por WhatsApp
         </Button>
         {owes && (
-          <Button size="md" variant="secondary" onClick={() => setDialog({ type: "closeAll" })} className="col-span-2">
-            ✓ Saldar toda la deuda con check
+          <Button
+            size="md"
+            variant="secondary"
+            onClick={() => {
+              setWaiveDebt(false);
+              setDialog({ type: "closeAll" });
+            }}
+            className="col-span-2"
+          >
+            ✓ Saldar / Exonerar toda la deuda
           </Button>
         )}
       </section>
@@ -250,17 +262,34 @@ export default function ClientDetailPage() {
       />
       <ConfirmDialog
         open={dialog?.type === "closeAll"}
-        title="Saldar toda la deuda"
+        title={waiveDebt ? "Exonerar y cancelar deuda" : "Saldar toda la deuda"}
         message={
-          <p>
-            Se registrará un pago de <strong>{formatUSD(client.total_debt)}</strong> y todas las cuentas quedarán marcadas como
-            pagadas.
-          </p>
+          <div className="space-y-3">
+            <p>
+              Se cerrará el saldo de <strong>{formatUSD(client.total_debt)}</strong> y todas las cuentas quedarán marcadas como
+              pagadas.
+            </p>
+            <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+              <input
+                type="checkbox"
+                checked={waiveDebt}
+                onChange={(e) => setWaiveDebt(e.target.checked)}
+                className="size-4 accent-emerald-600"
+              />
+              Exonerar deuda / descuento (sin cobro de dinero)
+            </label>
+          </div>
         }
-        confirmLabel="✓ Saldar todo"
+        confirmLabel={waiveDebt ? "✓ Exonerar deuda" : "✓ Saldar todo"}
         loading={busy}
         onClose={() => setDialog(null)}
-        onConfirm={() => run(() => closeAll(client.id), "Deuda saldada", "paid")}
+        onConfirm={() =>
+          run(
+            () => closeAll(client.id, waiveDebt ? "Deuda exonerada / cancelada" : undefined),
+            waiveDebt ? "Deuda exonerada" : "Deuda saldada",
+            "paid",
+          )
+        }
       />
       <ConfirmDialog
         open={dialog?.type === "deleteAccount"}

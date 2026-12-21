@@ -86,6 +86,7 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
   const [currency, setCurrency] = useState<"USD" | "BS">("USD");
   const [amount, setAmount] = useState("");
   const [customRate, setCustomRate] = useState(() => (defaultRate ? String(defaultRate).replace(".", ",") : ""));
+  const [excessMode, setExcessMode] = useState<"credit" | "exact">("credit");
   const [note, setNote] = useState("");
   const [target, setTarget] = useState<string>("");
   const [saving, setSaving] = useState(false);
@@ -100,7 +101,9 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
       : rawValue && activeRate && activeRate > 0
         ? Math.round((rawValue / activeRate) * 100) / 100
         : null;
-  const next = client.total_debt - (usdValue ?? 0);
+  const hasExcess = client.total_debt > 0 && usdValue !== null && usdValue > client.total_debt;
+  const finalUsd = hasExcess && excessMode === "exact" ? client.total_debt : usdValue;
+  const next = client.total_debt - (finalUsd ?? 0);
 
   const switchCurrency = (nextCurrency: "USD" | "BS") => {
     if (nextCurrency === currency) return;
@@ -115,17 +118,18 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
     if (currency === "BS" && (!activeRate || activeRate <= 0)) {
       return setError("Ingresa una tasa válida para convertir los Bolívares");
     }
-    if (!usdValue || usdValue <= 0) return setError("El monto equivalente en divisa debe ser mayor a $0,00");
+    if (!finalUsd || finalUsd <= 0) return setError("El monto equivalente en divisa debe ser mayor a $0,00");
 
     setSaving(true);
     setError(null);
     const bsDetail =
       currency === "BS" && activeRate ? `${formatBs(rawValue)} (tasa ${String(activeRate).replace(".", ",")})` : null;
-    const fullNote = [note.trim(), bsDetail].filter(Boolean).join(" · ") || null;
+    const creditTag = next < 0 ? "Saldo a favor" : null;
+    const fullNote = [note.trim(), bsDetail, creditTag].filter(Boolean).join(" · ") || null;
 
     try {
-      await addPayment(client.id, usdValue, fullNote, target || null);
-      toast.success("Abono registrado");
+      await addPayment(client.id, finalUsd, fullNote, target || null);
+      toast.success(next < 0 ? "Saldo a favor registrado" : "Abono registrado");
       onSaved();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "No se pudo guardar");
@@ -251,22 +255,55 @@ export function PaymentFormModal({ open, onClose, client, onSaved, pendingAccoun
         )}
 
         <div className="rounded-2xl bg-slate-100 p-4 text-sm">
-          <Row label="Saldo actual" value={formatUSD(client.total_debt)} />
+          <Row label={client.total_debt < 0 ? "Saldo a favor actual" : "Saldo actual"} value={formatUSD(Math.abs(client.total_debt))} />
           {currency === "BS" && rawValue ? (
             <Row label="Monto en Bs." value={formatBs(rawValue)} />
           ) : null}
-          <Row label="Abono en divisa" value={`− ${formatUSD(usdValue ?? 0)}`} />
+          <Row label="Abono en divisa" value={`− ${formatUSD(finalUsd ?? 0)}`} />
           <div className="my-2 border-t border-slate-300" />
           <Row
-            label={next < 0 ? "Saldo a favor" : "Nuevo saldo pendiente"}
+            label={next < 0 ? "Saldo a favor del cliente" : "Nuevo saldo pendiente"}
             value={next < 0 ? formatUSD(-next) : formatDual(next, activeRate)}
             strong
           />
         </div>
-        {next < 0 && (
-          <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            ⚠️ El abono supera la deuda. Quedará un saldo a favor del cliente de {formatUSD(-next)}.
+
+        {client.total_debt <= 0 && (usdValue ?? 0) > 0 && (
+          <p className="rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-800">
+            💎 El cliente no tiene deuda; este monto quedará como <strong>saldo a favor</strong> para sus próximas cuentas.
           </p>
+        )}
+
+        {hasExcess && usdValue !== null && (
+          <div className="space-y-2 rounded-2xl border border-sky-200 bg-sky-50/70 p-3 text-sm">
+            <p className="font-semibold text-sky-900">
+              El pago supera la deuda por {formatUSD(usdValue - client.total_debt)}. ¿Qué deseas hacer?
+            </p>
+            <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-white p-2.5 border border-sky-200">
+              <input
+                type="radio"
+                name="excessMode"
+                checked={excessMode === "credit"}
+                onChange={() => setExcessMode("credit")}
+                className="size-4 accent-emerald-600"
+              />
+              <span>
+                <strong>Dejar saldo a favor</strong> ({formatUSD(usdValue - client.total_debt)} para próximas cuentas)
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-white p-2.5 border border-slate-200">
+              <input
+                type="radio"
+                name="excessMode"
+                checked={excessMode === "exact"}
+                onChange={() => setExcessMode("exact")}
+                className="size-4 accent-emerald-600"
+              />
+              <span>
+                <strong>Solo cancelar deuda exacta</strong> ({formatUSD(client.total_debt)}, sin saldo a favor)
+              </span>
+            </label>
+          </div>
         )}
 
         {error && <p className="text-sm text-red-600">{error}</p>}

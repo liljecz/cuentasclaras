@@ -33,13 +33,15 @@ export default function DashboardPage() {
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [syncingBcv, setSyncingBcv] = useState(false);
 
-  const { totalReceivable, debtors, clear } = useMemo(() => {
+  const { totalReceivable, debtors, clear, creditCount } = useMemo(() => {
     const list = clients ?? [];
     const debtors = list.filter((c) => c.total_debt > 0);
+    const clear = list.filter((c) => c.total_debt <= 0);
     return {
       totalReceivable: debtors.reduce((s, c) => s + c.total_debt, 0),
       debtors,
-      clear: list.filter((c) => c.total_debt <= 0),
+      clear,
+      creditCount: clear.filter((c) => c.total_debt < 0).length,
     };
   }, [clients]);
 
@@ -111,7 +113,7 @@ export default function DashboardPage() {
           Con deuda ({debtors.length})
         </TabButton>
         <TabButton active={tab === "clear"} onClick={() => setTab("clear")}>
-          Al día ({clear.length})
+          Al día ({clear.length}){creditCount > 0 ? ` · ${creditCount} a favor` : ""}
         </TabButton>
       </div>
 
@@ -242,9 +244,13 @@ function ClientRow({
               </span>
               {bs !== null && <span className="block text-xs text-slate-500">{formatBs(bs)}</span>}
             </>
+          ) : favor ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-3 py-1 text-sm font-semibold text-sky-700">
+              💎 A favor {formatUSD(-client.total_debt)}
+            </span>
           ) : (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-700">
-              ✓ {favor ? `A favor ${formatUSD(-client.total_debt)}` : "Al día"}
+              ✓ Al día
             </span>
           )}
         </span>
