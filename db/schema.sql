@@ -48,6 +48,7 @@ create table if not exists public.settings (
   rate_updated_at     timestamptz,
   currency_base       text not null default 'USD',
   whatsapp_include_bs boolean not null default true,
+  keep_session_open   boolean not null default false,
   coffee_enabled      boolean not null default false,
   coffee_price_per_kg numeric(12,2) check (coffee_price_per_kg is null or coffee_price_per_kg > 0),
   pin_hash            text,
@@ -55,6 +56,7 @@ create table if not exists public.settings (
 );
 
 alter table public.settings add column if not exists whatsapp_include_bs boolean not null default true;
+alter table public.settings add column if not exists keep_session_open boolean not null default false;
 alter table public.settings add column if not exists coffee_enabled boolean not null default false;
 alter table public.settings add column if not exists coffee_price_per_kg numeric(12,2);
 

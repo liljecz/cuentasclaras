@@ -617,12 +617,33 @@ function PasswordCard() {
 
 function SessionCard() {
   const router = useRouter();
+  const { keepSessionOpen, reload } = useSettings();
+  const toast = useToast();
+  const [saving, setSaving] = useState(false);
+
+  const toggleKeepOpen = async (checked: boolean) => {
+    setSaving(true);
+    try {
+      await updateSettings({ keep_session_open: checked });
+      reload();
+      toast.success(checked ? "Sesión permanente activada" : "Cierre automático a los 10 min activado");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo actualizar");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
-    <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+    <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-slate-900">Sesión de usuario</h2>
-          <p className="text-sm text-slate-500">Cierra la sesión en este dispositivo si es compartido.</p>
+          <p className="text-sm text-slate-500">
+            {keepSessionOpen
+              ? "Sesión abierta activada (no se cierra por inactividad)."
+              : "Por seguridad, la sesión se cierra tras 10 minutos de inactividad."}
+          </p>
         </div>
         <Button
           variant="secondary"
@@ -636,6 +657,17 @@ function SessionCard() {
           Cerrar sesión
         </Button>
       </div>
+
+      <label className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700">
+        <input
+          type="checkbox"
+          disabled={saving}
+          checked={keepSessionOpen}
+          onChange={(e) => toggleKeepOpen(e.target.checked)}
+          className="size-4 accent-emerald-600"
+        />
+        Mantener sesión abierta (desactivar cierre automático de 10 min)
+      </label>
     </section>
   );
 }

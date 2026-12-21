@@ -5,6 +5,7 @@ export interface Settings {
   rate_updated_at: string | null;
   currency_base: string;
   whatsapp_include_bs?: boolean;
+  keep_session_open?: boolean;
   coffee_enabled?: boolean;
   coffee_price_per_kg?: number | null;
   updated_at: string;

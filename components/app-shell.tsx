@@ -1,15 +1,63 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, type ReactNode } from "react";
+import { signOut } from "@/lib/data";
 import { usePinLock } from "./pin-gate";
 import { useSettings } from "./settings-provider";
 
+const IDLE_LOGOUT_MS = 10 * 60 * 1000; // 10 minutos
+const IDLE_KEY = "cc_session_active";
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { businessName, isAdmin, coffeeEnabled } = useSettings();
+  const router = useRouter();
+  const { settings, businessName, isAdmin, coffeeEnabled, keepSessionOpen } = useSettings();
   const { lock, pinEnabled } = usePinLock();
+
+  // Cierre de sesión automático tras 10 minutos de inactividad (si no eligió mantener sesión abierta)
+  useEffect(() => {
+    if (!settings || keepSessionOpen) return;
+
+    const touch = () => localStorage.setItem(IDLE_KEY, String(Date.now()));
+    const checkIdle = async () => {
+      const last = Number(localStorage.getItem(IDLE_KEY) || 0);
+      if (last > 0 && Date.now() - last >= IDLE_LOGOUT_MS) {
+        localStorage.removeItem(IDLE_KEY);
+        await signOut().catch(() => {});
+        router.replace("/login?timeout=1");
+        router.refresh();
+      }
+    };
+
+    touch();
+    let throttle = 0;
+    const onActivity = () => {
+      const now = Date.now();
+      if (now - throttle > 10_000) {
+        throttle = now;
+        touch();
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void checkIdle();
+    };
+
+    window.addEventListener("pointerdown", onActivity);
+    window.addEventListener("keydown", onActivity);
+    window.addEventListener("scroll", onActivity, { passive: true });
+    document.addEventListener("visibilitychange", onVisible);
+    const interval = setInterval(() => void checkIdle(), 15_000);
+
+    return () => {
+      window.removeEventListener("pointerdown", onActivity);
+      window.removeEventListener("keydown", onActivity);
+      window.removeEventListener("scroll", onActivity);
+      document.removeEventListener("visibilitychange", onVisible);
+      clearInterval(interval);
+    };
+  }, [settings, keepSessionOpen, router]);
 
   const nav = [
     { href: "/", label: "Clientes", icon: "👥", active: pathname === "/" || pathname.startsWith("/clientes") },
