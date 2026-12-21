@@ -51,13 +51,6 @@ function verifySecret(value: string, stored: string | null): boolean {
   return timingSafeEqual(actual, expected);
 }
 
-function safeCompare(a: string, b: string): boolean {
-  const bufA = Buffer.from(a);
-  const bufB = Buffer.from(b);
-  if (bufA.length !== bufB.length) return false;
-  return timingSafeEqual(bufA, bufB);
-}
-
 function num<T extends object>(row: T, keys: (keyof T)[]): T {
   const copy = { ...row };
   for (const k of keys) {
@@ -142,23 +135,8 @@ export async function loginAction(username: string, password: string): Promise<{
       is_admin: boolean;
     }>("select id, username, password_hash, is_active, is_admin from public.users where username = $1", [cleanUser]);
 
-    let user = rows[0];
-    // Si coincide con las credenciales maestras de entorno, siempre permitimos acceso al Super-Admin
-    const masterUser = expectedAdminUsername();
-    const masterPass = process.env.APP_PASSWORD ?? "";
-    if (
-      user &&
-      cleanUser === masterUser &&
-      masterPass &&
-      safeCompare(password, masterPass) &&
-      !verifySecret(password, user.password_hash)
-    ) {
-      await db.query("update public.users set password_hash = $1, is_admin = true, is_active = true where id = $2", [
-        hashSecret(masterPass),
-        user.id,
-      ]);
-      user = { ...user, is_admin: true, is_active: true };
-    } else if (!user || !verifySecret(password, user.password_hash)) {
+    const user = rows[0];
+    if (!user || !verifySecret(password, user.password_hash)) {
       return { ok: false, error: "Usuario o contraseña incorrectos." };
     }
 
@@ -226,6 +204,24 @@ export async function registerWithInviteAction(input: {
   } catch (err) {
     return { ok: false, error: friendlyPgError(err) };
   }
+}
+
+export async function changeOwnPasswordAction(currentPassword: string, newPassword: string): Promise<void> {
+  const user = await requireAuth();
+  if (newPassword.length < 6) {
+    throw new Error("La nueva contraseña debe tener al menos 6 caracteres.");
+  }
+  await runQuery(async () => {
+    const db = await getDb();
+    const { rows } = await db.query<{ password_hash: string }>(
+      "select password_hash from public.users where id = $1",
+      [user.id],
+    );
+    if (!rows[0] || !verifySecret(currentPassword, rows[0].password_hash)) {
+      throw new Error("Tu contraseña actual es incorrecta.");
+    }
+    await db.query("update public.users set password_hash = $1 where id = $2", [hashSecret(newPassword), user.id]);
+  });
 }
 
 export async function signOut(): Promise<void> {

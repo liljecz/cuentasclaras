@@ -24,7 +24,7 @@ import {
   whatsappBackupNoteUrl,
   type ValidatedBackup,
 } from "@/lib/backup";
-import { setPin, signOut, updateSettings } from "@/lib/data";
+import { changeOwnPasswordAction, setPin, signOut, updateSettings } from "@/lib/data";
 import { formatDate, formatDateTime, parseAmount } from "@/lib/money";
 import type { BackupData } from "@/types";
 
@@ -40,6 +40,7 @@ export default function ConfiguracionPage() {
       <BackupSection />
       <RestoreSection />
       <PinSecurityCard />
+      <PasswordCard />
       <SessionCard />
     </div>
   );
@@ -433,6 +434,68 @@ function PinSecurityCard() {
         <div className="sm:col-span-2">
           <Button type="submit" size="md" loading={saving}>
             {pinEnabled ? "Cambiar PIN" : "Activar PIN"}
+          </Button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function PasswordCard() {
+  const { username } = useSettings();
+  const toast = useToast();
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const onSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 6) return toast.error("La nueva contraseña debe tener al menos 6 caracteres");
+    setSaving(true);
+    try {
+      await changeOwnPasswordAction(currentPassword, newPassword);
+      setCurrentPassword("");
+      setNewPassword("");
+      toast.success("Contraseña de acceso actualizada");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo cambiar la contraseña");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+      <h2 className="text-lg font-bold text-slate-900">🔑 Cambiar contraseña de acceso</h2>
+      <p className="mt-0.5 text-sm text-slate-500">
+        Usuario actual: <span className="font-mono font-semibold text-slate-700">@{username || "—"}</span>
+      </p>
+
+      <form onSubmit={onSubmit} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label="Contraseña actual">
+          <Input
+            type="password"
+            autoComplete="current-password"
+            required
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            placeholder="••••••"
+          />
+        </Field>
+        <Field label="Nueva contraseña (mín. 6 caracteres)">
+          <Input
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={6}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="••••••"
+          />
+        </Field>
+        <div className="sm:col-span-2">
+          <Button type="submit" size="md" loading={saving}>
+            Actualizar contraseña
           </Button>
         </div>
       </form>
