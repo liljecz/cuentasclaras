@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>WebSentinel Report — cobradora-cuentasclarasapp-8s7bhm-c32133-157-173-124-63.sslip.io</title>
+<style>
+  body { font-family: "Segoe UI", Arial, sans-serif; margin: 2rem; background: #f6f8fa; color: #24292f; }
+  h1 { margin-bottom: 0.2rem; }
+  code { background: #eaeef2; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.85em; }
+  .hero { display: flex; gap: 2rem; align-items: center; margin: 1.5rem 0; }
+  .grade-circle { width: 120px; height: 120px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 3rem; font-weight: 800; color: #fff; }
+  .grade-A { background: #2ecc71; }
+  .grade-B { background: #3498db; }
+  .grade-C { background: #f39c12; }
+  .grade-D { background: #e67e22; }
+  .grade-F { background: #e74c3c; }
+  .score-info { font-size: 1.1rem; color: #57606a; }
+  .score-info strong { color: #24292f; font-size: 1.5rem; }
+  .cards { display: flex; gap: 1rem; margin: 1.5rem 0; flex-wrap: wrap; }
+  .card { padding: 1rem 1.6rem; border-radius: 10px; color: #fff; font-weight: 700; font-size: 1.05rem; }
+  .card.CRITICAL { background: #c0392b; }
+  .card.HIGH { background: #e67e22; }
+  .card.MEDIUM { background: #f1c40f; color: #24292f; }
+  .card.LOW { background: #3498db; }
+  table { border-collapse: collapse; width: 100%; background: #fff; margin-bottom: 2rem; }
+  th, td { padding: 0.55rem 0.8rem; border: 1px solid #d0d7de; text-align: left; font-size: 0.88rem; vertical-align: top; }
+  th { background: #eaeef2; }
+  .badge { padding: 0.15rem 0.55rem; border-radius: 999px; color: #fff; font-size: 0.72rem; font-weight: 700; white-space: nowrap; }
+  .badge.CRITICAL { background: #c0392b; }
+  .badge.HIGH { background: #e67e22; }
+  .badge.MEDIUM { background: #f1c40f; color: #24292f; }
+  .badge.LOW { background: #3498db; }
+  .badge-category { padding: 0.15rem 0.55rem; border-radius: 4px; background: #eaeef2; color: #57606a; font-size: 0.72rem; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>🌐 WebSentinel — Web Security Posture Report</h1>
+<p>Target: <code>cobradora-cuentasclarasapp-8s7bhm-c32133-157-173-124-63.sslip.io</code> · Generated: 2026-12-21 20:17:06</p>
+
+<div class="hero">
+  <div class="grade-circle grade-F">F</div>
+  <div class="score-info">
+    <strong>28 / 100</strong><br>
+    Web security posture score
+  </div>
+</div>
+
+<div class="cards">
+  <div class="card CRITICAL">0 CRITICAL</div>
+  <div class="card HIGH">3 HIGH</div>
+  <div class="card MEDIUM">2 MEDIUM</div>
+  <div class="card LOW">2 LOW</div>
+</div>
+
+<h2>Findings (8)</h2>
+
+<table>
+  <tr><th>Severity</th><th>Category</th><th>Finding</th><th>Detail</th><th>Recommendation</th></tr>
+  
+  <tr>
+    <td><span class="badge HIGH">HIGH</span></td>
+    <td><span class="badge-category">Headers</span></td>
+    <td><strong>Falta Strict-Transport-Security (HSTS)</strong></td>
+    <td>El navegador no forzará HTTPS en visitas futuras.</td>
+    <td>Agrega: Strict-Transport-Security: max-age=31536000; includeSubDomains; preload</td>
+  </tr>
+  
+  <tr>
+    <td><span class="badge HIGH">HIGH</span></td>
+    <td><span class="badge-category">Headers</span></td>
+    <td><strong>Falta Content-Security-Policy (CSP)</strong></td>
+    <td>Sin CSP, un atacante que inyecte JavaScript malicioso (XSS) puede robar datos.</td>
+    <td>Agrega: Content-Security-Policy: default-src &#39;self&#39;; script-src &#39;self&#39;</td>
+  </tr>
+  
+  <tr>
+    <td><span class="badge HIGH">HIGH</span></td>
+    <td><span class="badge-category">Headers</span></td>
+    <td><strong>Falta X-Frame-Options</strong></td>
+    <td>El sitio puede ser embebido en iframes maliciosos (clickjacking).</td>
+    <td>Agrega: X-Frame-Options: DENY (o SAMEORIGIN si necesitas iframes internos).</td>
+  </tr>
+  
+  <tr>
+    <td><span class="badge MEDIUM">MEDIUM</span></td>
+    <td><span class="badge-category">Headers</span></td>
+    <td><strong>Falta X-Content-Type-Options: nosniff</strong></td>
+    <td>El navegador podría interpretar archivos con MIME incorrecto.</td>
+    <td>Agrega: X-Content-Type-Options: nosniff</td>
+  </tr>
+  
+  <tr>
+    <td><span class="badge MEDIUM">MEDIUM</span></td>
+    <td><span class="badge-category">Headers</span></td>
+    <td><strong>Falta Referrer-Policy</strong></td>
+    <td>El navegador envía la URL completa al navegar a otros sitios.</td>
+    <td>Agrega: Referrer-Policy: strict-origin-when-cross-origin</td>
+  </tr>
+  
+  <tr>
+    <td><span class="badge LOW">LOW</span></td>
+    <td><span class="badge-category">Headers</span></td>
+    <td><strong>Falta Permissions-Policy</strong></td>
+    <td>No se restringe acceso a APIs sensibles del navegador (cámara, micro, geolocalización).</td>
+    <td>Agrega: Permissions-Policy: camera=(), microphone=(), geolocation=()</td>
+  </tr>
+  
+  <tr>
+    <td><span class="badge LOW">LOW</span></td>
+    <td><span class="badge-category">Exposure</span></td>
+    <td><strong>Header X-Powered-By presente: Next.js</strong></td>
+    <td>Revela el stack de backend.</td>
+    <td>Elimina el header X-Powered-By.</td>
+  </tr>
+  
+  <tr>
+    <td><span class="badge INFO">INFO</span></td>
+    <td><span class="badge-category">Exposure</span></td>
+    <td><strong>Soft-404 detectado: el sitio responde 200 a rutas inexistentes (chequeo de rutas omitido)</strong></td>
+    <td>Típico de SPAs (React/Vue); sin este control habría falsos positivos.</td>
+    <td>Configura 404 reales para rutas desconocidas si es posible.</td>
+  </tr>
+  
+</table>
+
+
+<footer style="margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #d0d7de; color: #57606a; font-size: 0.85rem;">
+  <p>Generated by <strong>WebSentinel</strong> — Open-source web security posture auditor built in Go.</p>
+  <p>Audit scope: TLS configuration, security headers, cookie flags, and information exposure.</p>
+</footer>
+</body>
+</html>
