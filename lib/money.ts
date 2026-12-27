@@ -12,9 +12,9 @@ const bsFormatter = new Intl.NumberFormat("es-VE", {
   maximumFractionDigits: 2,
 });
 
-/** "$ 25,00" → usamos formato simple "$25,00" para WhatsApp */
+/** "USD 25,00" separado para Dashboard y mensajes de WhatsApp/Telegram */
 export function formatUSD(value: number): string {
-  return usdFormatter.format(Number(value) || 0).replace(/\s/g, "").replace("US$", "$");
+  return `USD ${bsFormatter.format(Number(value) || 0)}`;
 }
 
 export function formatBs(value: number): string {
