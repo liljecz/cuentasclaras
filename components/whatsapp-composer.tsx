@@ -141,7 +141,7 @@ export function WhatsAppComposer({ open, onClose, client, accounts, payments, in
         </div>
 
         {/* Selector de plantilla */}
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Plantilla">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Plantilla">
           {TEMPLATE_OPTIONS.map((t) => (
             <button
               key={t.value}

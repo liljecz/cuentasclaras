@@ -6,12 +6,13 @@ import { formatBs, formatDate, formatUSD, toBs } from "./money";
 import { phoneForWhatsApp } from "./phone";
 import type { Account, Client, Payment } from "@/types";
 
-export type TemplateMode = "current" | "total" | "history" | "paid";
+export type TemplateMode = "current" | "total" | "history" | "short" | "paid";
 
 export const TEMPLATE_OPTIONS: { value: TemplateMode; label: string; description: string }[] = [
   { value: "current", label: "Deuda actual", description: "Saldo vigente + último movimiento" },
   { value: "total", label: "Deuda total", description: "Saldo acumulado con todas las notas pendientes" },
   { value: "history", label: "Deuda + abonos", description: "Saldo + historial de abonos con fechas" },
+  { value: "short", label: "Recordatorio corto", description: "Mensaje breve con nombre y deuda total" },
   { value: "paid", label: "Cuenta saldada", description: "Agradecimiento por pago completo" },
 ];
 
@@ -56,6 +57,16 @@ export function buildMessage(mode: TemplateMode, ctx: MessageContext): string {
   const { client } = ctx;
   const debt = client.total_debt;
   const lines: string[] = [];
+
+  if (mode === "short") {
+    const totalStr = debt > 0 ? money(debt, ctx) : debt < 0 ? `Saldo a favor: ${formatUSD(-debt)}` : formatUSD(0);
+    lines.push(`Estimado cliente ${client.name}, por acá recordándole su compromiso de pago.`);
+    lines.push("");
+    lines.push(`Adeudas: *${totalStr}*`);
+    lines.push("");
+    lines.push("Se le agradece cancelar de inmediato.");
+    return lines.join("\n");
+  }
 
   if (ctx.companion.trim()) lines.push(ctx.companion.trim(), "");
 
